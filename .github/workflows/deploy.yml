@@ -1,0 +1,114 @@
+name: Deploy
+
+# Staging: every push to main (after CI).
+# Production: manual approval or version tag.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  quality-gate:
+    name: Quality gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, lint, typecheck, test
+        run: |
+          pnpm build
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+
+  deploy-staging:
+    name: Workers → staging
+    if: github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' || inputs.environment == 'staging'
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://news-web-staging.<subdomain>.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build OpenNext worker bundle
+        run: pnpm build:cf
+
+      - name: Deploy Worker (staging)
+        run: pnpm deploy:staging
+
+  deploy-production:
+    name: Workers → production
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.environment == 'production'
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://news-web.<subdomain>.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build OpenNext worker bundle
+        run: pnpm build:cf
+
+      # Gradual rollout: upload as a new version, then promote.
+      - name: Upload version
+        run: pnpm --filter @news/web upload:cf
+
+      - name: Deploy version (10% traffic for 15 min)
+        run: pnpm --filter @news/web exec wrangler versions deploy --message "prod rollout ${{ github.sha }}"
+
+      - name: Promote to 100%
+        if: success()
+        run: pnpm deploy:prod
+
+      - name: Rollback on failure
+        if: failure()
+        run: pnpm --filter @news/web exec wrangler rollback

@@ -1,0 +1,75 @@
+// Wrangler configuration for the Next.js app deployed to Cloudflare Workers
+// via OpenNext (@opennextjs/cloudflare).
+//
+// Deploy commands:
+//   Production: pnpm --filter @news/web deploy:cf (or `pnpm deploy:prod` from workspace root)
+//   Staging:    pnpm --filter @news/web deploy:cf --env staging (or `pnpm deploy:staging`)
+//   Local preview: pnpm --filter @news/web preview:cf (or `pnpm preview:cf`)
+//
+// Secrets required per environment (set via `wrangler secret put <NAME> [--env staging]`):
+//   - DATABASE_URL: Neon PostgreSQL connection string with SSL
+//   - SENTRY_DSN: (optional) Sentry project DSN
+//   - LLM_API_KEY: (optional) LLM provider API key for pipeline analyses
+//
+// Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "news-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-02-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // Cron triggers drive the four pipelines: ingest → cluster → analyze → brief.
+  "triggers": {
+    "crons": [
+      "*/10 * * * *", // ingest — every 10 minutes
+      "17 * * * *",   // cluster — hourly at :17
+      "33 */4 * * *", // analyze — every 4 hours at :33
+      "0 5 * * *"     // brief — daily at 05:00 UTC
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "r2_buckets": [
+    {
+      "binding": "SNAPSHOT_BUCKET",
+      "bucket_name": "news-snapshots",
+      "preview_bucket_name": "news-snapshots-preview"
+    }
+  ],
+  // Non-secret runtime config; secrets go through `wrangler secret put`.
+  "vars": {
+    "NEXT_PUBLIC_APP_URL": "https://news-web.<subdomain>.workers.dev",
+    "SENTRY_ENVIRONMENT": "production",
+    "LOG_LEVEL": "info"
+  },
+  "env": {
+    // Staging environment
+    // Deploy with: pnpm deploy:staging
+    "staging": {
+      "name": "news-web-staging",
+      "vars": {
+        "NEXT_PUBLIC_APP_URL": "https://news-web-staging.<subdomain>.workers.dev",
+        "SENTRY_ENVIRONMENT": "staging",
+        "LOG_LEVEL": "debug"
+      },
+      "triggers": {
+        "crons": [
+          "*/15 * * * *" // Ingest-only cadence on staging to conserve LLM budget
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "SNAPSHOT_BUCKET",
+          "bucket_name": "news-snapshots-staging",
+          "preview_bucket_name": "news-snapshots-preview"
+        }
+      ]
+    }
+  }
+}

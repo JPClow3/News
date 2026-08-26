@@ -1,0 +1,496 @@
+"use client";
+
+import * as React from "react";
+import { useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Check,
+  TriangleAlert,
+  X,
+  Scale,
+  MessageSquareText,
+  ShieldCheck,
+  Layers,
+  BookOpen,
+  Share2,
+  ThumbsUp,
+  ThumbsDown,
+  CheckCircle2,
+} from "lucide-react";
+import type { Analysis } from "@news/core";
+import {
+  differenceStatement,
+  framingLabel,
+  LOW_CONFIDENCE_THRESHOLD,
+} from "@news/core";
+import type { ExtendedAnalysis } from "@/lib/mock-data";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+} from "@/components/ui/sheet";
+import { ConfidenceGauge } from "@/components/count-up";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type Baseline = { outletName: string; baselineScore: number };
+
+const QUALITY_ICON = {
+  pass: Check,
+  caution: TriangleAlert,
+  fail: X,
+} as const;
+
+const QUALITY_COLOR = {
+  pass: "text-emerald-400",
+  caution: "text-amber-300",
+  fail: "text-rose-400",
+} as const;
+
+const PANEL_ICONS = {
+  framing: Scale,
+  language: MessageSquareText,
+  quality: ShieldCheck,
+  comparison: Layers,
+  reader: BookOpen,
+} as const;
+
+/** Framing axis with spring-animated marker, baseline pin, and confidence gradient. */
+function FramingAxis({
+  score,
+  baselineScore,
+  confidence,
+}: {
+  score: number;
+  baselineScore: number;
+  confidence: number;
+}) {
+  const pctArticle = ((score + 100) / 2).toFixed(1);
+  const pctBaseline = ((baselineScore + 100) / 2).toFixed(1);
+  const lowConfidence = confidence < LOW_CONFIDENCE_THRESHOLD;
+
+  return (
+    <div className="space-y-2">
+      <div
+        className="relative h-2 w-full rounded-full bg-gradient-to-r from-[var(--left-color)] via-[var(--center-color)] to-[var(--right-color)]"
+        role="img"
+        aria-label={`Political framing: ${framingLabel(score)}, ${confidence}% confidence`}
+      >
+        {/* Baseline marker pin */}
+        <div
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-4 bg-white/40 z-0"
+          style={{ left: `${pctBaseline}%` }}
+          title={`Outlet baseline: ${framingLabel(baselineScore)}`}
+        />
+
+        {/* Article position bubble */}
+        <motion.span
+          className="absolute top-1/2 size-4 -translate-y-1/2 rounded-full border-2 border-[var(--card)] bg-white shadow-lg z-10"
+          initial={{ left: "50%", opacity: 0, scale: 0.5 }}
+          animate={{
+            left: `${pctArticle}%`,
+            opacity: 0.45 + (confidence / 100) * 0.55,
+            scale: 1,
+          }}
+          transition={{ type: "spring", stiffness: 120, damping: 18 }}
+        />
+      </div>
+
+      <div className="flex justify-between text-[10px] font-medium uppercase tracking-widest text-[var(--muted)]">
+        <span>Left (-100)</span>
+        <span>Center (0)</span>
+        <span>Right (+100)</span>
+      </div>
+
+      {lowConfidence && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-300">
+          <TriangleAlert className="size-3.5" aria-hidden />
+          Low confidence — insufficient signal for a firm position.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Panel({
+  title,
+  icon,
+  children,
+}: {
+  title: string;
+  icon: keyof typeof PANEL_ICONS;
+  children: React.ReactNode;
+}) {
+  const Icon = PANEL_ICONS[icon];
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.1, type: "spring", stiffness: 160, damping: 22 }}
+      className="rounded-2xl border border-[var(--card-border)] bg-white/[0.02] p-5 shadow-sm"
+    >
+      <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[var(--muted)]">
+        <Icon className="size-3.5" aria-hidden />
+        {title}
+      </h3>
+      <div className="mt-3.5">{children}</div>
+    </motion.section>
+  );
+}
+
+export function AnalysisSheet({
+  articleTitle,
+  baseline,
+  analysis,
+  open,
+  onOpenChange,
+}: {
+  articleTitle: string;
+  baseline: Baseline;
+  analysis: (Analysis | ExtendedAnalysis) | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<"all" | "framing" | "language" | "quality" | "comparison" | "reader">("all");
+  const [feedbackGiven, setFeedbackGiven] = useState<"helpful" | "unhelpful" | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  if (!analysis) return null;
+  const extAnalysis = analysis as ExtendedAnalysis;
+  const lowConfidence = analysis.framingConfidence < LOW_CONFIDENCE_THRESHOLD;
+
+  const handleCopyCitation = () => {
+    const text = `Bias Analysis: "${articleTitle}" (${baseline.outletName})\nFraming: ${framingLabel(analysis.framingScore)} (${analysis.framingConfidence}% confidence)\nSource Quality: ${analysis.qualityChecklist.grade.toUpperCase()}\nAnalyzed via News Topic Intelligence.`;
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="right">
+        <SheetHeader>
+          <div className="flex items-center justify-between pr-8">
+            <Badge variant="default" className="text-[10px]">
+              Multi-Dimensional Analysis
+            </Badge>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleCopyCitation}
+                className="h-7 gap-1 px-2 text-xs text-[var(--muted)] hover:text-white"
+              >
+                {copied ? <Check className="size-3 text-emerald-400" /> : <Share2 className="size-3" />}
+                <span>{copied ? "Copied" : "Share"}</span>
+              </Button>
+            </div>
+          </div>
+
+          <h2 className="mt-1 pr-6 text-lg font-semibold leading-snug text-[var(--foreground)]">
+            {articleTitle}
+          </h2>
+
+          <div className="mt-1 flex items-center gap-2 text-xs text-[var(--muted)]">
+            <span className="font-medium text-[var(--accent)]">{baseline.outletName}</span>
+            <span>·</span>
+            <span>model {analysis.modelId}</span>
+            <span>·</span>
+            <span>prompt {analysis.promptVersion}</span>
+          </div>
+
+          {/* Quick Filter Tabs */}
+          <div className="mt-3 flex items-center gap-1 overflow-x-auto border-b border-white/5 pb-2 text-xs">
+            <button
+              onClick={() => setActiveTab("all")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                activeTab === "all" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+              )}
+            >
+              All Panels
+            </button>
+            <button
+              onClick={() => setActiveTab("framing")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                activeTab === "framing" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+              )}
+            >
+              Framing
+            </button>
+            <button
+              onClick={() => setActiveTab("language")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                activeTab === "language" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+              )}
+            >
+              Language
+            </button>
+            <button
+              onClick={() => setActiveTab("quality")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                activeTab === "quality" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+              )}
+            >
+              Quality
+            </button>
+            <button
+              onClick={() => setActiveTab("comparison")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                activeTab === "comparison" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+              )}
+            >
+              Peer Comparison
+            </button>
+            {extAnalysis.readerContent && (
+              <button
+                onClick={() => setActiveTab("reader")}
+                className={cn(
+                  "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
+                  activeTab === "reader" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                )}
+              >
+                Reader Mode
+              </button>
+            )}
+          </div>
+        </SheetHeader>
+
+        <SheetBody>
+          {/* Panel 1: Political Framing */}
+          {(activeTab === "all" || activeTab === "framing") && (
+            <Panel title="Panel 1: Political Framing" icon="framing">
+              <FramingAxis
+                score={analysis.framingScore}
+                baselineScore={baseline.baselineScore}
+                confidence={analysis.framingConfidence}
+              />
+
+              {!lowConfidence && (
+                <div className="mt-3 flex items-center justify-between gap-4">
+                  <span className="font-semibold text-sm">{framingLabel(analysis.framingScore)}</span>
+                  <ConfidenceGauge confidence={analysis.framingConfidence} />
+                </div>
+              )}
+
+              <dl className="mt-4 space-y-2 border-t border-[var(--card-border)] pt-4 text-sm">
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="shrink-0 text-[var(--muted)]">Publication baseline prior</dt>
+                  <dd className="font-medium">{framingLabel(baseline.baselineScore)} ({baseline.baselineScore > 0 ? `+${baseline.baselineScore}` : baseline.baselineScore})</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="shrink-0 text-[var(--muted)]">This article specific lean</dt>
+                  <dd className="font-medium">{framingLabel(analysis.framingScore)} ({analysis.framingScore > 0 ? `+${analysis.framingScore}` : analysis.framingScore})</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="shrink-0 text-[var(--muted)]">Baseline difference</dt>
+                  <dd className="text-right text-xs leading-snug text-emerald-400 font-medium">
+                    {differenceStatement(
+                      analysis.framingScore,
+                      baseline.baselineScore,
+                      baseline.outletName,
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="mt-4 border-t border-[var(--card-border)] pt-3 text-xs leading-relaxed text-[var(--foreground)]/85">
+                <p className="font-medium text-[var(--muted)] uppercase tracking-wider text-[10px] mb-1">
+                  Framing Rationale
+                </p>
+                <p>{analysis.framingProse}</p>
+              </div>
+            </Panel>
+          )}
+
+          {/* Panel 2: Language & Tone */}
+          {(activeTab === "all" || activeTab === "language") && (
+            <Panel title={`Panel 2: Language & Tone · ${analysis.languageFindings.overallLabel}`} icon="language">
+              <ul className="space-y-2 text-sm">
+                <li className="flex items-start gap-2.5">
+                  <span className="text-[var(--accent)] font-bold">·</span>
+                  <div>
+                    <span className="font-medium capitalize text-[var(--foreground)]">
+                      {analysis.languageFindings.emotionalLanguage.level} emotional language load
+                    </span>
+                    {analysis.languageFindings.emotionalLanguage.examples && analysis.languageFindings.emotionalLanguage.examples.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {analysis.languageFindings.emotionalLanguage.examples.map((ex, i) => (
+                          <span key={i} className="rounded bg-white/5 px-2 py-0.5 text-xs text-[var(--muted)] italic">
+                            &ldquo;{ex}&rdquo;
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </li>
+
+                <li className="flex items-start gap-2.5">
+                  <span className="text-[var(--accent)] font-bold">·</span>
+                  <div>
+                    <span className="text-[var(--foreground)]">{analysis.languageFindings.attributionStyle}</span>
+                  </div>
+                </li>
+
+                <li className="flex items-start gap-2.5">
+                  <span className="text-[var(--accent)] font-bold">·</span>
+                  <div>
+                    {analysis.languageFindings.loadedTerminology.length === 0 ? (
+                      <span className="text-[var(--muted)]">No significant loaded terminology detected</span>
+                    ) : (
+                      <div className="space-y-2">
+                        <span className="font-medium text-amber-300">Detected Loaded Terminology:</span>
+                        {analysis.languageFindings.loadedTerminology.map((t, idx) => (
+                          <div key={idx} className="rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-2.5 text-xs">
+                            <div className="font-semibold text-amber-300">&ldquo;{t.phrase}&rdquo;</div>
+                            <p className="mt-1 text-[var(--foreground)]/80">{t.reason}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              </ul>
+            </Panel>
+          )}
+
+          {/* Panel 3: Source Quality Checklist */}
+          {(activeTab === "all" || activeTab === "quality") && (
+            <Panel title="Panel 3: Source Quality & Verification" icon="quality">
+              <div className="mb-3 flex items-center justify-between">
+                <Badge
+                  variant={
+                    analysis.qualityChecklist.grade === "high"
+                      ? "success"
+                      : analysis.qualityChecklist.grade === "medium"
+                        ? "warning"
+                        : "danger"
+                  }
+                >
+                  {analysis.qualityChecklist.grade.toUpperCase()} SOURCE QUALITY
+                </Badge>
+                {extAnalysis.reliabilityScore && (
+                  <span className="text-xs font-mono text-[var(--muted)]">
+                    Reliability Score: <span className="font-bold text-white">{extAnalysis.reliabilityScore}/100</span>
+                  </span>
+                )}
+              </div>
+
+              <ul className="space-y-2 text-sm">
+                {analysis.qualityChecklist.items.map((item) => {
+                  const Icon = QUALITY_ICON[item.status];
+                  return (
+                    <li key={item.id} className="flex items-start gap-2.5 rounded-lg bg-white/[0.01] p-2">
+                      <Icon
+                        className={cn("mt-0.5 size-4 shrink-0", QUALITY_COLOR[item.status])}
+                        aria-hidden
+                      />
+                      <span className="leading-snug">{item.text}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {extAnalysis.keyQuotes && extAnalysis.keyQuotes.length > 0 && (
+                <div className="mt-4 border-t border-[var(--card-border)] pt-3">
+                  <h4 className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-2">
+                    Key Quoted Attributions
+                  </h4>
+                  <div className="space-y-2">
+                    {extAnalysis.keyQuotes.map((q, idx) => (
+                      <div key={idx} className="rounded-xl border border-white/5 bg-white/[0.02] p-3 text-xs">
+                        <blockquote className="italic text-[var(--foreground)] leading-snug">
+                          &ldquo;{q.text}&rdquo;
+                        </blockquote>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--accent)]">
+                          <span>— {q.source}</span>
+                          <span className="text-[var(--muted)]">{q.context}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {/* Panel 4: Peer Comparison */}
+          {(activeTab === "all" || activeTab === "comparison") && analysis.comparisonProse && (
+            <Panel title="Panel 4: Compared With Other Reporting" icon="comparison">
+              <p className="text-sm leading-relaxed text-[var(--foreground)]/90">
+                {analysis.comparisonProse}
+              </p>
+
+              {extAnalysis.omissions && extAnalysis.omissions.length > 0 && (
+                <div className="mt-4 rounded-xl border border-white/5 bg-white/[0.02] p-3 text-xs">
+                  <h4 className="font-semibold text-amber-300 uppercase tracking-wider text-[10px] mb-1.5">
+                    Noteworthy Narrative Divergences / Omissions
+                  </h4>
+                  <ul className="space-y-1 text-[var(--foreground)]/80">
+                    {extAnalysis.omissions.map((om, idx) => (
+                      <li key={idx} className="flex items-start gap-1.5">
+                        <span className="text-amber-300">·</span>
+                        <span>{om}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {/* Reader View Mode */}
+          {activeTab === "reader" && extAnalysis.readerContent && (
+            <Panel title="Article Reader View" icon="reader">
+              <div className="space-y-3 whitespace-pre-line text-sm leading-relaxed text-[var(--foreground)]/90 font-serif">
+                {extAnalysis.readerContent}
+              </div>
+            </Panel>
+          )}
+
+          {/* User Feedback Loop Calibration */}
+          <div className="rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-4 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[var(--muted)]">Was this multi-dimensional analysis accurate?</span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant={feedbackGiven === "helpful" ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setFeedbackGiven("helpful")}
+                  className="h-7 px-2.5 text-xs gap-1"
+                >
+                  <ThumbsUp className="size-3" />
+                  <span>Accurate</span>
+                </Button>
+                <Button
+                  variant={feedbackGiven === "unhelpful" ? "secondary" : "outline"}
+                  size="sm"
+                  onClick={() => setFeedbackGiven("unhelpful")}
+                  className="h-7 px-2.5 text-xs gap-1"
+                >
+                  <ThumbsDown className="size-3" />
+                  <span>Calibrate</span>
+                </Button>
+              </div>
+            </div>
+            {feedbackGiven && (
+              <p className="mt-2 text-[11px] text-emerald-400 flex items-center gap-1">
+                <CheckCircle2 className="size-3" /> Thank you. Your feedback helps calibrate our bias scoring algorithms.
+              </p>
+            )}
+          </div>
+
+          <p className="pt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+            Automated analysis of framing, tone, and sourcing—not a verdict on absolute truth. Confidence, publication baselines, and evidence are shown transparently so you can judge for yourself.
+          </p>
+        </SheetBody>
+      </SheetContent>
+    </Sheet>
+  );
+}

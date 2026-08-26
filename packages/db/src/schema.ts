@@ -1,0 +1,249 @@
+import { relations, sql } from "drizzle-orm";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  real,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { customType } from "drizzle-orm/pg-core";
+import type { LanguageFindings, QualityChecklist } from "@news/core";
+
+/* ── pgvector ─────────────────────────────────────────────────── */
+
+const vector = (dimension: number) => {
+  const builder = customType<{ data: number[]; driverData: string }>({
+    dataType: () => `vector(${dimension})`,
+    toDriver: (value) => JSON.stringify(value),
+  });
+  return (name: string) => builder(name);
+};
+
+export const EMBEDDING_DIMENSIONS = 1536;
+
+/* ── Enums ────────────────────────────────────────────────────── */
+
+export const topicStatusEnum = pgEnum("topic_status", ["active", "paused"]);
+export const analysisStatusEnum = pgEnum("analysis_status", ["ok", "failed"]);
+export const deltaDirectionEnum = pgEnum("delta_direction", [
+  "up",
+  "down",
+  "flat",
+  "new",
+]);
+
+/* ── Identity & following ─────────────────────────────────────── */
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const follows = pgTable(
+  "follows",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.topicId] }), index("follows_user_idx").on(t.userId)],
+);
+
+/* ── Topics & outlets ─────────────────────────────────────────── */
+
+export const topics = pgTable(
+  "topics",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slug: text("slug").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    icon: text("icon").notNull().default("📰"),
+    query: jsonb("query").$type<Record<string, unknown>>().notNull().default({}),
+    status: topicStatusEnum("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("topics_slug_idx").on(t.slug)],
+);
+
+export const outlets = pgTable("outlets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  domain: text("domain").notNull().unique(),
+  baselineLean: smallint("baseline_lean"),
+  baselineSource: text("baseline_source"),
+  baselineConfidence: smallint("baseline_confidence"),
+});
+
+/* ── Articles & analysis ──────────────────────────────────────── */
+
+export const articles = pgTable(
+  "articles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id),
+    canonicalUrl: text("canonical_url").notNull().unique(),
+    title: text("title").notNull(),
+    author: text("author"),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+    snapshotKey: text("snapshot_key"),
+    wordCount: integer("word_count"),
+    dedupeOf: uuid("dedupe_of"),
+  },
+  (t) => [index("articles_topic_published_idx").on(t.topicId, t.publishedAt)],
+);
+
+export const articleEmbeddings = pgTable(
+  "article_embeddings",
+  {
+    articleId: uuid("article_id")
+      .primaryKey()
+      .references(() => articles.id, { onDelete: "cascade" }),
+    embedding: vector(EMBEDDING_DIMENSIONS)("embedding").notNull(),
+    model: text("model").notNull(),
+  },
+  (t) => [
+    index("article_embeddings_hnsw_idx").using(
+      "hnsw",
+      t.embedding.op("vector_cosine_ops"),
+    ),
+  ],
+);
+
+/** JSONB payload contract validated by @news/core Zod schemas before insert. */
+export type AnalysisPanelsPayload = {
+  languageFindings: LanguageFindings;
+  qualityChecklist: QualityChecklist;
+};
+
+export const analyses = pgTable(
+  "analyses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    articleId: uuid("article_id")
+      .notNull()
+      .references(() => articles.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    framingScore: smallint("framing_score"),
+    framingConfidence: smallint("framing_confidence"),
+    framingLabel: text("framing_label"),
+    panels: jsonb("panels").$type<AnalysisPanelsPayload>(),
+    framingProse: text("framing_prose"),
+    comparisonProse: text("comparison_prose"),
+    modelId: text("model_id").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    status: analysisStatusEnum("status").notNull().default("ok"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("analyses_article_version_uq").on(t.articleId, t.version),
+    index("analyses_article_ok_idx").on(t.articleId, t.status),
+  ],
+);
+
+/* ── Events (clusters) ────────────────────────────────────────── */
+
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+    lastUpdatedAt: timestamp("last_updated_at", { withTimezone: true }).notNull(),
+    coverageLeft: smallint("coverage_left"),
+    coverageCenter: smallint("coverage_center"),
+    coverageRight: smallint("coverage_right"),
+    isMajor: boolean("is_major").notNull().default(true),
+  },
+  (t) => [index("events_topic_updated_idx").on(t.topicId, t.lastUpdatedAt)],
+);
+
+export const eventArticles = pgTable(
+  "event_articles",
+  {
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    articleId: uuid("article_id")
+      .notNull()
+      .references(() => articles.id, { onDelete: "cascade" }),
+    similarity: real("similarity"),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.articleId] })],
+);
+
+/* ── Briefings & deltas ───────────────────────────────────────── */
+
+export const briefings = pgTable(
+  "briefings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    briefingDate: date("briefing_date").notNull(),
+    situationMd: text("situation_md").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    modelId: text("model_id").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+  },
+  (t) => [uniqueIndex("briefings_topic_date_uq").on(t.topicId, t.briefingDate)],
+);
+
+export const deltas = pgTable(
+  "deltas",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    briefingId: uuid("briefing_id")
+      .notNull()
+      .references(() => briefings.id, { onDelete: "cascade" }),
+    direction: deltaDirectionEnum("direction").notNull(),
+    statement: text("statement").notNull(),
+    sourceArticleIds: jsonb("source_article_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    rank: smallint("rank").notNull().default(0),
+  },
+  (t) => [index("deltas_briefing_rank_idx").on(t.briefingId, t.rank)],
+);
+
+/* ── Relations ────────────────────────────────────────────────── */
+
+export const topicsRelations = relations(topics, ({ many }) => ({
+  articles: many(articles),
+  events: many(events),
+  briefings: many(briefings),
+}));
+
+export const articlesRelations = relations(articles, ({ one, many }) => ({
+  topic: one(topics, { fields: [articles.topicId], references: [topics.id] }),
+  outlet: one(outlets, { fields: [articles.outletId], references: [outlets.id] }),
+  analyses: many(analyses),
+}));
+
+export const briefingsRelations = relations(briefings, ({ one, many }) => ({
+  topic: one(topics, { fields: [briefings.topicId], references: [topics.id] }),
+  deltas: many(deltas),
+}));

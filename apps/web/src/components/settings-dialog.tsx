@@ -1,0 +1,126 @@
+"use client";
+
+import * as React from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { Settings, X } from "lucide-react";
+import { useUserStore } from "@/lib/user-store";
+import { Button } from "./ui/button";
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { preferences, updatePreferences, resetAll } = useUserStore();
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,540px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border border-[var(--card-border)] bg-[var(--card)] p-6 sm:p-8 shadow-2xl focus:outline-none">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="flex size-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-300">
+                  <Settings className="size-4" />
+                </span>
+                <Dialog.Title className="text-lg font-bold text-[var(--foreground)]">
+                  Preferences & Calibration
+                </Dialog.Title>
+              </div>
+              <Dialog.Description className="mt-1 text-xs text-[var(--muted)]">
+                Customize reading density, bias spectrum presentation, and offline cache.
+              </Dialog.Description>
+            </div>
+            <Dialog.Close asChild>
+              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white">
+                <X className="size-4" />
+              </button>
+            </Dialog.Close>
+          </div>
+
+          <div className="mt-6 space-y-5 text-sm">
+            {/* Reading Density */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Compact Reading View</p>
+                <p className="text-xs text-[var(--muted)]">Display headlines in a denser list format</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={preferences.compactView}
+                onChange={(e) => updatePreferences({ compactView: e.target.checked })}
+                className="size-4 rounded border-[var(--card-border)] bg-black/40 text-[var(--accent)] accent-[var(--accent)]"
+              />
+            </div>
+
+            {/* Bias Spectrum Style */}
+            <div className="space-y-2 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+              <p className="font-medium text-[var(--foreground)]">Bias Spectrum Visualization</p>
+              <p className="text-xs text-[var(--muted)]">Choose how political framing indicators are rendered</p>
+              <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                {(["gradient", "segmented", "numeric"] as const).map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    onClick={() => updatePreferences({ spectrumStyle: style })}
+                    className={`rounded-lg border p-2 capitalize transition-all ${
+                      preferences.spectrumStyle === style
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-white font-medium"
+                        : "border-[var(--card-border)] bg-white/[0.01] text-[var(--muted)] hover:text-white"
+                    }`}
+                  >
+                    {style}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Offline Cache & Service Worker */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Offline Background Sync</p>
+                <p className="text-xs text-[var(--muted)]">Cache followed briefings for offline reading</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={preferences.offlineEnabled}
+                onChange={(e) => updatePreferences({ offlineEnabled: e.target.checked })}
+                className="size-4 rounded border-[var(--card-border)] bg-black/40 text-[var(--accent)] accent-[var(--accent)]"
+              />
+            </div>
+
+            {/* Reset All Data */}
+            <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.03] p-3.5 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-rose-300">Reset Local State</p>
+                <p className="text-[11px] text-[var(--muted)]">Clear all followed topics and bookmarked articles</p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (confirm("Reset all followed topics and local preferences?")) {
+                    resetAll();
+                    onOpenChange(false);
+                  }
+                }}
+                className="h-7 text-xs text-rose-400 border-rose-500/30 hover:bg-rose-500/10"
+              >
+                Reset Data
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-6 flex justify-end border-t border-[var(--card-border)] pt-4">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Done
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

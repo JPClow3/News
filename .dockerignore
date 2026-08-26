@@ -1,0 +1,16 @@
+node_modules
+.next
+.open-next
+.turbo
+dist
+coverage
+test-results
+playwright-report
+.wrangler
+.env
+.env*.local
+*.tsbuildinfo
+.git
+.commandcode
+docs
+README.md

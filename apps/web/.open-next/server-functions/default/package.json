@@ -1,0 +1,26 @@
+{
+  "name": "news",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --filter=@news/web",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "e2e": "turbo run e2e",
+    "db:generate": "pnpm --filter @news/db generate",
+    "db:push": "pnpm --filter @news/db push",
+    "build:cf": "pnpm --filter @news/web build:cf",
+    "preview:cf": "pnpm --filter @news/web preview:cf",
+    "deploy:staging": "pnpm --filter @news/web deploy:cf --env staging",
+    "deploy:prod": "pnpm --filter @news/web deploy:cf"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.3"
+  }
+}
