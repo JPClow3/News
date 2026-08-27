@@ -12,12 +12,14 @@
   "scripts": {
     "generate": "drizzle-kit generate",
     "push": "drizzle-kit push",
+    "seed": "node --experimental-strip-types src/seed-cli.ts",
     "typecheck": "tsc --noEmit",
     "lint": "echo ok"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
     "@news/core": "workspace:*",
+    "dotenv": "^16.4.5",
     "drizzle-orm": "^0.43.0",
     "pgvector": "^0.2.0"
   },

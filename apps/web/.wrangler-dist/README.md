@@ -1,0 +1,1 @@
+This folder contains the built output assets for the worker "news-web-staging" generated at 2026-08-26T23:47:26.000Z.

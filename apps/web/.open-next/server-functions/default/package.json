@@ -17,7 +17,11 @@
     "build:cf": "pnpm --filter @news/web build:cf",
     "preview:cf": "pnpm --filter @news/web preview:cf",
     "deploy:staging": "pnpm --filter @news/web deploy:cf --env staging",
-    "deploy:prod": "pnpm --filter @news/web deploy:cf"
+    "deploy:prod": "pnpm --filter @news/web deploy:cf",
+    "cf-typegen": "pnpm --filter @news/web cf-typegen",
+    "docker:build": "docker build -t news-web .",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
   },
   "devDependencies": {
     "turbo": "^2.5.0",

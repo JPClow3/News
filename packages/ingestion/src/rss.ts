@@ -1,0 +1,138 @@
+import { XMLParser } from "fast-xml-parser";
+
+export type RssItem = {
+  guid: string | null;
+  url: string;
+  title: string;
+  author: string | null;
+  publishedAt: Date;
+  excerpt: string | null;
+};
+
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "@_",
+  textNodeName: "#text",
+  trimValues: true,
+  parseTagValue: false,
+  parseAttributeValue: false,
+  // Atom <link> elements can repeat; RSS <link> is a single string child.
+  isArray: (name, jpath) =>
+    name === "item" || name === "entry" || (name === "link" && jpath.startsWith("feed.")),
+});
+
+function pickText(node: unknown): string | null {
+  if (node == null) return null;
+  if (typeof node === "string") return node.trim() || null;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) {
+    for (const entry of node) {
+      const t = pickText(entry);
+      if (t) return t;
+    }
+    return null;
+  }
+  if (typeof node === "object" && "#text" in node) {
+    const text = (node as { "#text": unknown })["#text"];
+    if (typeof text === "string") return text.trim() || null;
+    if (typeof text === "number") return String(text);
+  }
+  return null;
+}
+
+function pickLink(node: unknown): string | null {
+  if (typeof node === "string") return node.trim() || null;
+  if (Array.isArray(node)) {
+    for (const entry of node) {
+      const r = pickLink(entry);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (!node || typeof node !== "object") return null;
+  const obj = node as Record<string, unknown>;
+  const href = obj["@_href"];
+  if (typeof href === "string" && href) return href;
+  return pickText(obj);
+}
+
+function parseDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
+  const url = pickLink(raw.link);
+  const title = pickText(raw.title);
+  if (!url || !title) return null;
+
+  const publishedAt =
+    parseDate(pickText(raw.published as unknown as string | null) ?? null) ??
+    parseDate(pickText(raw.updated as unknown as string | null) ?? null);
+
+  if (!publishedAt) return null;
+
+  const authorNode = raw.author as Record<string, unknown> | undefined;
+  const author = authorNode ? pickText(authorNode.name as unknown) : null;
+
+  return {
+    guid: pickText(raw.id as unknown) ?? url,
+    url,
+    title,
+    author,
+    publishedAt,
+    excerpt: pickText(raw.summary as unknown),
+  };
+}
+
+function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
+  const url = pickText(raw.link as unknown) ?? pickLink(raw.link);
+  const title = pickText(raw.title);
+  if (!url || !title) return null;
+
+  const publishedAt =
+    parseDate(pickText(raw["pubDate"] as unknown)) ??
+    parseDate(pickText(raw["dc:date"] as unknown));
+
+  if (!publishedAt) return null;
+
+  const author =
+    pickText(raw["dc:creator"] as unknown) ??
+    pickText(raw["author"] as unknown);
+
+  return {
+    guid: pickText(raw.guid as unknown) ?? url,
+    url,
+    title,
+    author,
+    publishedAt,
+    excerpt: pickText(raw.description as unknown),
+  };
+}
+
+export function parseRssFeed(xml: string): RssItem[] {
+  const parsed = parser.parse(xml) as Record<string, unknown>;
+  const rss = parsed.rss as Record<string, unknown> | undefined;
+  if (rss?.channel) {
+    const channel = rss.channel as Record<string, unknown>;
+    const rawItems = channel.item;
+    const list = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : [];
+    return list
+      .filter((n): n is Record<string, unknown> => !!n && typeof n === "object")
+      .map(normalizeRssItem)
+      .filter((n): n is RssItem => n !== null);
+  }
+
+  const feed = parsed.feed as Record<string, unknown> | undefined;
+  if (feed) {
+    const rawItems = feed.entry;
+    const list = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : [];
+    return list
+      .filter((n): n is Record<string, unknown> => !!n && typeof n === "object")
+      .map(normalizeAtomItem)
+      .filter((n): n is RssItem => n !== null);
+  }
+
+  return [];
+}
