@@ -30,6 +30,12 @@ jobs:
       - name: Build (turborepo)
         run: pnpm build
 
+      - name: Build OpenNext worker bundle
+        run: pnpm build:cf
+
+      - name: Regenerate Cloudflare env types
+        run: pnpm cf-typegen
+
       - name: Lint
         run: pnpm lint
 

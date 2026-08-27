@@ -49,12 +49,12 @@ jobs:
 
   deploy-staging:
     name: Workers → staging
-    if: github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' || inputs.environment == 'staging'
+    if: (github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch') || inputs.environment == 'staging'
     needs: quality-gate
     runs-on: ubuntu-latest
     environment:
       name: staging
-      url: https://news-web-staging.<subdomain>.workers.dev
+      url: https://news-staging.joaopaulo-grv4.workers.dev
     steps:
       - uses: actions/checkout@v4
 
@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://news-web.<subdomain>.workers.dev
+      url: https://news.joaopaulo-grv4.workers.dev
     steps:
       - uses: actions/checkout@v4
 

@@ -17,11 +17,26 @@
   "name": "news-web",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-02-15",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat_v2"],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // Durable Object classes exported by the generated OpenNext worker.
+  // Without these bindings wrangler will reject the DO exports at deploy time.
+  "durable_objects": {
+    "bindings": [
+      { "name": "DO_QUEUE_HANDLER", "class_name": "DOQueueHandler" },
+      { "name": "DO_SHARDED_TAG_CACHE", "class_name": "DOShardedTagCache" },
+      { "name": "BUCKET_CACHE_PURGE", "class_name": "BucketCachePurge" }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache", "BucketCachePurge"]
+    }
+  ],
   // Cron triggers drive the four pipelines: ingest → cluster → analyze → brief.
   "triggers": {
     "crons": [
@@ -44,7 +59,7 @@
   ],
   // Non-secret runtime config; secrets go through `wrangler secret put`.
   "vars": {
-    "NEXT_PUBLIC_APP_URL": "https://news-web.<subdomain>.workers.dev",
+    "NEXT_PUBLIC_APP_URL": "https://news.joaopaulo-grv4.workers.dev",
     "SENTRY_ENVIRONMENT": "production",
     "LOG_LEVEL": "info"
   },
@@ -53,8 +68,17 @@
     // Deploy with: pnpm deploy:staging
     "staging": {
       "name": "news-web-staging",
+      // Mirror the top-level DO bindings; envs don't inherit them.
+      // The v1 migration at the top level covers all new classes globally.
+      "durable_objects": {
+        "bindings": [
+          { "name": "DO_QUEUE_HANDLER", "class_name": "DOQueueHandler" },
+          { "name": "DO_SHARDED_TAG_CACHE", "class_name": "DOShardedTagCache" },
+          { "name": "BUCKET_CACHE_PURGE", "class_name": "BucketCachePurge" }
+        ]
+      },
       "vars": {
-        "NEXT_PUBLIC_APP_URL": "https://news-web-staging.<subdomain>.workers.dev",
+        "NEXT_PUBLIC_APP_URL": "https://news-staging.joaopaulo-grv4.workers.dev",
         "SENTRY_ENVIRONMENT": "staging",
         "LOG_LEVEL": "debug"
       },
