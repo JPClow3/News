@@ -16,6 +16,7 @@
  * We dispatch by inspecting `controller.cron` so the same handler covers
  * all four stages once Phase 2-4 land.
  */
+/// <reference types="@cloudflare/workers-types" />
 import openNextHandler from "../.open-next/worker.js";
 import { runIngest } from "./lib/server/ingest";
 

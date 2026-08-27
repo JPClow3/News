@@ -35,6 +35,7 @@
     "tailwind-merge": "^3.3.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
     "@eslint/eslintrc": "^3.3.0",
     "@news/tsconfig": "workspace:*",
     "@opennextjs/cloudflare": "~1.19.11",
