@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runIngest } from "@/lib/server/ingest";
+import { runIngest, type WorkerBindings } from "@/lib/server/ingest";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 export const runtime = "nodejs";
@@ -33,11 +33,7 @@ async function handle(request: Request): Promise<NextResponse> {
   // Pull bindings from the OpenNext request context when available; fall
   // back to process.env so the same code runs under `next dev` and on
   // Cloudflare Workers.
-  let bindings: {
-    DATABASE_URL?: string;
-    OPENAI_API_KEY?: string;
-    SNAPSHOT_BUCKET?: R2Bucket;
-  } = {
+  const bindings: WorkerBindings = {
     DATABASE_URL: process.env.DATABASE_URL,
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
   };
@@ -46,11 +42,9 @@ async function handle(request: Request): Promise<NextResponse> {
     const ctx = getCloudflareContext() as unknown as { env?: Record<string, unknown> };
     const env = ctx?.env;
     if (env) {
-      bindings = {
-        DATABASE_URL: (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL,
-        OPENAI_API_KEY: (env.OPENAI_API_KEY as string | undefined) ?? bindings.OPENAI_API_KEY,
-        SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET as R2Bucket | undefined,
-      };
+      bindings.DATABASE_URL = (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL;
+      bindings.OPENAI_API_KEY = (env.OPENAI_API_KEY as string | undefined) ?? bindings.OPENAI_API_KEY;
+      bindings.SNAPSHOT_BUCKET = env.SNAPSHOT_BUCKET as WorkerBindings["SNAPSHOT_BUCKET"];
     }
   } catch {
     // getCloudflareContext throws outside an OpenNext request — fall through.
