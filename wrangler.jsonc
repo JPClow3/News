@@ -1,17 +1,17 @@
 // Root-level Wrangler configuration for Cloudflare Pages/Workers build
-// pipelines that auto-run `wrangler deploy` from the repository root.
+// pipelines that run the repository's Cloudflare Worker from the root.
 //
 // The real per-app config lives at `apps/web/wrangler.jsonc`. We re-declare
-// the bindings here with paths adjusted to the monorepo layout so that
-// `wrangler deploy` invoked from the repo root (e.g. by Cloudflare Pages
-// framework detection) can locate the OpenNext worker bundle produced at
-// `apps/web/.open-next/`. To keep the two configs in sync, edit
+// the bindings here with paths adjusted to the monorepo layout. To keep the
+// two configs in sync, edit
 // `apps/web/wrangler.jsonc` first then mirror any binding changes here.
 //
-// If you need to run wrangler locally, prefer
-// `pnpm --filter @news/web wrangler ...` from the repo root, or run
-// `wrangler` from `apps/web/` — that uses the canonical config and is
-// the source of truth.
+// Cloudflare Workers Builds settings:
+//   Build command:   pnpm build:cf
+//   Deploy command:  pnpm deploy:worker
+// `build:cf` must run before deploy so `.open-next/` contains the generated
+// server function. `deploy:worker` disables Wrangler framework autodetection,
+// which would otherwise try to rebuild this already-generated bundle.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "news",

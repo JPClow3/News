@@ -16,6 +16,7 @@
     "db:push": "pnpm --filter @news/db push",
     "build:cf": "pnpm --filter @news/web build:cf",
     "preview:cf": "pnpm --filter @news/web preview:cf",
+    "deploy:worker": "pnpm --filter @news/web exec wrangler deploy --config wrangler.jsonc --autoconfig=false",
     "deploy:staging": "pnpm --filter @news/web deploy:cf --env staging",
     "deploy:prod": "pnpm --filter @news/web deploy:cf",
     "cf-typegen": "pnpm --filter @news/web cf-typegen",

@@ -167,6 +167,21 @@ pnpm deploy:staging
 pnpm deploy:prod
 ```
 
+### Cloudflare Workers Builds
+
+If the Worker is deployed through Cloudflare's repository-connected Builds
+instead of GitHub Actions, configure the commands from the repository root as:
+
+| Setting | Command |
+|---|---|
+| Build command | `pnpm build:cf` |
+| Deploy command | `pnpm deploy:worker` |
+
+The generic `pnpm run build` only creates the Next.js build and does not create
+`.open-next/worker.js`. The deploy command uses the app-local Wrangler and
+`--autoconfig=false` so Wrangler uploads that already-built OpenNext bundle
+without attempting framework autodetection.
+
 ### Automated Deployment via GitHub Actions
 
 The repository includes [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml):
