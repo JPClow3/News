@@ -18,6 +18,9 @@
   "main": "./apps/web/src/cf-worker.ts",
   "compatibility_date": "2026-08-27",
   "compatibility_flags": ["nodejs_compat_v2"],
+  "build": {
+    "command": "pnpm build:cf"
+  },
   "assets": {
     "directory": "./apps/web/.open-next/assets",
     "binding": "ASSETS"

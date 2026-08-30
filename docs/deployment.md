@@ -182,6 +182,11 @@ The generic `pnpm run build` only creates the Next.js build and does not create
 `--autoconfig=false` so Wrangler uploads that already-built OpenNext bundle
 without attempting framework autodetection.
 
+The root `wrangler.jsonc` also defines `pnpm build:cf` as Wrangler's custom
+build fallback. This keeps a previously configured `npx wrangler deploy`
+command from uploading a stale or incomplete `.open-next/` directory while
+the Workers Builds settings are being updated.
+
 ### Automated Deployment via GitHub Actions
 
 The repository includes [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml):
