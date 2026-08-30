@@ -2,8 +2,9 @@
 
 import * as React from "react";
 import { useState, useEffect } from "react";
-import { Download, Sparkles, WifiOff, X } from "lucide-react";
+import { Download, WifiOff, X } from "lucide-react";
 import { Button } from "./ui/button";
+import { BrandMark } from "./brand-lockup";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -56,9 +57,9 @@ export function PwaInstallPrompt() {
 
   if (isOffline) {
     return (
-      <div className="sticky top-14 z-30 flex items-center justify-center gap-2 bg-amber-500/20 px-4 py-2 text-xs font-medium text-amber-300 backdrop-blur border-b border-amber-500/30">
+      <div className="sticky top-14 z-30 flex items-center justify-center gap-2 border-b border-[#ead9bf] bg-[#fbf3e6] px-4 py-2 text-xs font-medium text-[var(--warning)] backdrop-blur">
         <WifiOff className="size-3.5" />
-        <span>You are currently offline. Serving cached briefings and bookmarked articles.</span>
+        <span>You are offline. Only content already cached on this device is available.</span>
       </div>
     );
   }
@@ -69,16 +70,14 @@ export function PwaInstallPrompt() {
     <div className="fixed bottom-20 left-4 right-4 z-40 mx-auto max-w-md rounded-2xl border border-[var(--accent)]/40 bg-[var(--card)] p-4 shadow-2xl backdrop-blur-md sm:bottom-6 sm:right-6 sm:left-auto">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-md">
-            <Sparkles className="size-4" />
-          </div>
+          <BrandMark className="size-9 shrink-0 rounded-xl shadow-md" />
           <div>
-            <p className="text-sm font-semibold text-[var(--foreground)]">Install News PWA</p>
-            <p className="text-xs text-[var(--muted)]">Get fast offline intelligence updates on your device.</p>
+            <p className="text-sm font-semibold text-[var(--foreground)]">Install Signal Ledger</p>
+            <p className="text-xs text-[var(--muted)]">Keep opened briefings and bookmarked reports available offline.</p>
           </div>
         </div>
 
-        <button onClick={handleDismiss} className="rounded p-1 text-[var(--muted)] hover:text-white">
+        <button onClick={handleDismiss} className="rounded p-1 text-[var(--muted)] hover:text-[var(--foreground)]">
           <X className="size-3.5" />
         </button>
       </div>

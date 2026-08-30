@@ -1,14 +1,14 @@
 # DevOps
 
-> Operational guide: environments, CI/CD, deployments, secrets, cron pipelines, and local Docker parity. Detailed step-by-step deployment procedures live in [deployment.md](./deployment.md); infrastructure internals (bindings, caches, scaling) live in [infrastructure.md](./infrastructure.md).
+> Signal Ledger operational guide: environments, CI/CD, deployments, secrets, cron pipelines, and local Docker parity. Detailed step-by-step deployment procedures live in [deployment.md](./deployment.md); infrastructure internals (bindings, caches, scaling) live in [infrastructure.md](./infrastructure.md).
 
 ## Environments
 
 | Environment | Worker name | Trigger | Data | Purpose |
 |---|---|---|---|---|
 | Local | `wrangler dev` (miniflare) | manual | Neon dev branch or docker compose Postgres | Development, binding parity |
-| Preview | `news-web-staging` | push to `main` | Neon staging branch, `news-snapshots-staging` R2 | Integration testing of pipelines |
-| Production | `news-web` | version tag `v*` / manual approval | Neon main branch, `news-snapshots` R2 | Real users |
+| Preview | `news-staging` | push to `main` | Neon staging branch, `news-snapshots-staging` R2 | Integration testing of the implemented ingest stage |
+| Production | `news` | version tag `v*` / manual approval | Neon main branch, `news-snapshots` R2 | Real users |
 
 Neon branches mirror this: `main` (prod) ← `staging` ← per-feature branches. Migrations are always tested on the staging branch before the prod branch.
 
@@ -116,44 +116,41 @@ GitHub environment `production` should additionally require manual approval (Set
 
 ## Cron Pipelines
 
-Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler:
+Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler. Only ingest is currently scheduled; future stages must not be added until their worker implementation exists:
 
 | Cron (UTC) | Pipeline | Work |
 |---|---|---|
 | `*/10 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
-| `17 * * * *` | cluster | group recent articles into events (pgvector similarity, 48h window) |
-| `33 */4 * * *` | analyze | LLM analysis sweeps: framing/language/quality panels per canonical article |
-| `0 5 * * *` | brief | per-topic situation summary + delta computation vs previous day |
+| — | cluster | Planned; not scheduled until `packages/clustering` exists |
+| — | analyze | Planned; not scheduled until `packages/analysis` exists |
+| — | brief | Planned; not scheduled until `packages/briefing` exists |
 
 Staging overrides to ingest-only (`*/15 * * * *`) so LLM spend stays on production data flows only.
 
 ```mermaid
 flowchart TD
-    CRON[Cloudflare cron trigger] --> WH[scheduled handler in news-web worker]
+    CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
     WH --> INGEST["ingest */10min"]
-    WH --> CLUSTER["cluster hourly :17"]
-    WH --> ANALYZE["analyze every 4h :33"]
-    WH --> BRIEF["brief daily 05:00"]
 
     INGEST --> SRC[("News APIs · RSS feeds")]
     INGEST --> R2[("R2 snapshot bucket")]
     INGEST --> DB[(Neon Postgres + pgvector)]
-    CLUSTER --> DB
-    ANALYZE --> LLM["LLM provider API"]
-    ANALYZE --> DB
-    BRIEF --> DB
-
-    BRIEF -. precomputed reads .-> APP["topic page request path"]
+    DB -. live article reads .-> APP["topic page request path"]
 ```
 
-Pipeline failure semantics: each stage is idempotent (re-running ingest dedupes; clustering converges; analyses keyed by model+prompt version). Sentry captures exceptions from every stage with run counters (fetched/deduped/clustered/analyzed) as breadcrumbs.
+Pipeline failure semantics: the implemented ingest stage is idempotent and
+re-running it dedupes articles. Feed, snapshot, and embedding failures are
+returned as partial/failed results and written to the ingest-run audit table;
+clustering, analysis, and briefing workers remain explicitly unscheduled until
+their provider-backed workers exist. Sentry should gain stage-specific counters
+as each stage is implemented.
 
 ## Secrets & Configuration
 
 Three distinct layers — never mix them:
 
 1. **Wrangler vars** (non-secret, per-env, in `wrangler.jsonc`): `NEXT_PUBLIC_APP_URL`, `SENTRY_ENVIRONMENT`, `LOG_LEVEL`.
-2. **Worker secrets** (`wrangler secret put NAME --env staging|production`): `DATABASE_URL`, `SENTRY_DSN`, LLM API keys. Never in git.
+2. **Worker secrets** (`wrangler secret put NAME --env staging|production`): `DATABASE_URL`, `OPENAI_API_KEY`, `CRON_SECRET`, and optional `SENTRY_DSN`. Never in git.
 3. **Local `.env`** (git-ignored, see `.env.example`): mirrors the same names for `pnpm dev`; docker compose injects its own values.
 
 Rotation runbook: create the new secret with `wrangler secret put` → deploy (vars are encrypted per-version) → verify via Sentry/logs → revoke old value at the provider.
@@ -186,7 +183,7 @@ OpenNext bundling is not fully supported on native Windows ("Access denied" erro
 
 ## Runbooks
 
-- **Bad deploy**: dashboards → Workers → news-web → Deployments → rollback, or `pnpm --filter @news/web exec wrangler rollback`.
+- **Bad deploy**: dashboards → Workers → news → Deployments → rollback, or `pnpm --filter @news/web exec wrangler rollback`.
 - **Migration incident**: Neon console → branch prod → restore point before migration; fix forward with a new migration when possible.
 - **Cron storm** (pipeline hammering upstream): set `triggers.crons` to `[]` in the relevant env and redeploy — triggers update instantly without a code change.
 - **Cost spike**: Workers dashboard → observability tab → identify hot routes; analysis pipeline cost is bounded by canonical-article count (see [architecture.md](./architecture.md#cost-control)).

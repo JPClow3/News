@@ -18,6 +18,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { Analysis } from "@news/core";
+import { BRAND_NAME } from "@/lib/brand";
 import {
   differenceStatement,
   framingLabel,
@@ -35,7 +36,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type Baseline = { outletName: string; baselineScore: number };
+type Baseline = { outletName: string; baselineScore: number | null };
 
 const QUALITY_ICON = {
   pass: Check,
@@ -44,9 +45,9 @@ const QUALITY_ICON = {
 } as const;
 
 const QUALITY_COLOR = {
-  pass: "text-emerald-400",
-  caution: "text-amber-300",
-  fail: "text-rose-400",
+  pass: "text-[var(--success)]",
+  caution: "text-[var(--warning)]",
+  fail: "text-[var(--danger)]",
 } as const;
 
 const PANEL_ICONS = {
@@ -64,30 +65,32 @@ function FramingAxis({
   confidence,
 }: {
   score: number;
-  baselineScore: number;
+  baselineScore: number | null;
   confidence: number;
 }) {
   const pctArticle = ((score + 100) / 2).toFixed(1);
-  const pctBaseline = ((baselineScore + 100) / 2).toFixed(1);
+  const pctBaseline = baselineScore === null ? null : ((baselineScore + 100) / 2).toFixed(1);
   const lowConfidence = confidence < LOW_CONFIDENCE_THRESHOLD;
 
   return (
     <div className="space-y-2">
       <div
-        className="relative h-2 w-full rounded-full bg-gradient-to-r from-[var(--left-color)] via-[var(--center-color)] to-[var(--right-color)]"
+        className="relative h-2 w-full rounded-full bg-[var(--background)]"
         role="img"
         aria-label={`Political framing: ${framingLabel(score)}, ${confidence}% confidence`}
       >
         {/* Baseline marker pin */}
-        <div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-4 bg-white/40 z-0"
-          style={{ left: `${pctBaseline}%` }}
-          title={`Outlet baseline: ${framingLabel(baselineScore)}`}
-        />
+        {baselineScore !== null && pctBaseline !== null && (
+          <div
+            className="absolute top-1/2 z-0 h-4 w-px -translate-x-1/2 -translate-y-1/2 bg-[var(--card-border)]"
+            style={{ left: `${pctBaseline}%` }}
+            title={`Outlet baseline: ${framingLabel(baselineScore)}`}
+          />
+        )}
 
         {/* Article position bubble */}
         <motion.span
-          className="absolute top-1/2 size-4 -translate-y-1/2 rounded-full border-2 border-[var(--card)] bg-white shadow-lg z-10"
+          className="absolute top-1/2 z-10 size-4 -translate-y-1/2 rounded-full border-2 border-[var(--card)] bg-[var(--foreground)] shadow-lg"
           initial={{ left: "50%", opacity: 0, scale: 0.5 }}
           animate={{
             left: `${pctArticle}%`,
@@ -105,7 +108,7 @@ function FramingAxis({
       </div>
 
       {lowConfidence && (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-300">
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--warning)]">
           <TriangleAlert className="size-3.5" aria-hidden />
           Low confidence — insufficient signal for a firm position.
         </p>
@@ -129,7 +132,7 @@ function Panel({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.1, type: "spring", stiffness: 160, damping: 22 }}
-      className="rounded-2xl border border-[var(--card-border)] bg-white/[0.02] p-5 shadow-sm"
+      className="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-5 shadow-sm"
     >
       <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[var(--muted)]">
         <Icon className="size-3.5" aria-hidden />
@@ -162,7 +165,7 @@ export function AnalysisSheet({
   const lowConfidence = analysis.framingConfidence < LOW_CONFIDENCE_THRESHOLD;
 
   const handleCopyCitation = () => {
-    const text = `Bias Analysis: "${articleTitle}" (${baseline.outletName})\nFraming: ${framingLabel(analysis.framingScore)} (${analysis.framingConfidence}% confidence)\nSource Quality: ${analysis.qualityChecklist.grade.toUpperCase()}\nAnalyzed via News Topic Intelligence.`;
+    const text = `Bias Analysis: "${articleTitle}" (${baseline.outletName})\nFraming: ${framingLabel(analysis.framingScore)} (${analysis.framingConfidence}% confidence)\nSource Quality: ${analysis.qualityChecklist.grade.toUpperCase()}\nAnalyzed via ${BRAND_NAME}.`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -181,9 +184,9 @@ export function AnalysisSheet({
                 variant="ghost"
                 size="sm"
                 onClick={handleCopyCitation}
-                className="h-7 gap-1 px-2 text-xs text-[var(--muted)] hover:text-white"
+                className="h-7 gap-1 px-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
               >
-                {copied ? <Check className="size-3 text-emerald-400" /> : <Share2 className="size-3" />}
+                {copied ? <Check className="size-3 text-[var(--success)]" /> : <Share2 className="size-3" />}
                 <span>{copied ? "Copied" : "Share"}</span>
               </Button>
             </div>
@@ -202,12 +205,12 @@ export function AnalysisSheet({
           </div>
 
           {/* Quick Filter Tabs */}
-          <div className="mt-3 flex items-center gap-1 overflow-x-auto border-b border-white/5 pb-2 text-xs">
+          <div className="mt-3 flex items-center gap-1 overflow-x-auto border-b border-[var(--card-border)] pb-2 text-xs">
             <button
               onClick={() => setActiveTab("all")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "all" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                activeTab === "all" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               All Panels
@@ -216,7 +219,7 @@ export function AnalysisSheet({
               onClick={() => setActiveTab("framing")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "framing" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                activeTab === "framing" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Framing
@@ -225,7 +228,7 @@ export function AnalysisSheet({
               onClick={() => setActiveTab("language")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "language" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                activeTab === "language" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Language
@@ -234,7 +237,7 @@ export function AnalysisSheet({
               onClick={() => setActiveTab("quality")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "quality" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                activeTab === "quality" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Quality
@@ -243,7 +246,7 @@ export function AnalysisSheet({
               onClick={() => setActiveTab("comparison")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "comparison" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                activeTab === "comparison" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Peer Comparison
@@ -253,7 +256,7 @@ export function AnalysisSheet({
                 onClick={() => setActiveTab("reader")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                  activeTab === "reader" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-white",
+                  activeTab === "reader" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
                 )}
               >
                 Reader Mode
@@ -282,7 +285,11 @@ export function AnalysisSheet({
               <dl className="mt-4 space-y-2 border-t border-[var(--card-border)] pt-4 text-sm">
                 <div className="flex items-baseline justify-between gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">Publication baseline prior</dt>
-                  <dd className="font-medium">{framingLabel(baseline.baselineScore)} ({baseline.baselineScore > 0 ? `+${baseline.baselineScore}` : baseline.baselineScore})</dd>
+                    <dd className="font-medium">
+                      {baseline.baselineScore === null
+                        ? "Not calibrated"
+                        : `${framingLabel(baseline.baselineScore)} (${baseline.baselineScore > 0 ? `+${baseline.baselineScore}` : baseline.baselineScore})`}
+                    </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">This article specific lean</dt>
@@ -290,12 +297,14 @@ export function AnalysisSheet({
                 </div>
                 <div className="flex items-baseline justify-between gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">Baseline difference</dt>
-                  <dd className="text-right text-xs leading-snug text-emerald-400 font-medium">
-                    {differenceStatement(
-                      analysis.framingScore,
-                      baseline.baselineScore,
-                      baseline.outletName,
-                    )}
+                  <dd className="text-right text-xs font-medium leading-snug text-[var(--success)]">
+                    {baseline.baselineScore === null
+                      ? "No calibrated outlet baseline is available."
+                      : differenceStatement(
+                          analysis.framingScore,
+                          baseline.baselineScore,
+                          baseline.outletName,
+                        )}
                   </dd>
                 </div>
               </dl>
@@ -322,7 +331,7 @@ export function AnalysisSheet({
                     {analysis.languageFindings.emotionalLanguage.examples && analysis.languageFindings.emotionalLanguage.examples.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {analysis.languageFindings.emotionalLanguage.examples.map((ex, i) => (
-                          <span key={i} className="rounded bg-white/5 px-2 py-0.5 text-xs text-[var(--muted)] italic">
+                          <span key={i} className="rounded bg-[var(--background)] px-2 py-0.5 text-xs italic text-[var(--muted)]">
                             &ldquo;{ex}&rdquo;
                           </span>
                         ))}
@@ -345,10 +354,10 @@ export function AnalysisSheet({
                       <span className="text-[var(--muted)]">No significant loaded terminology detected</span>
                     ) : (
                       <div className="space-y-2">
-                        <span className="font-medium text-amber-300">Detected Loaded Terminology:</span>
+                        <span className="font-medium text-[var(--warning)]">Detected Loaded Terminology:</span>
                         {analysis.languageFindings.loadedTerminology.map((t, idx) => (
-                          <div key={idx} className="rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-2.5 text-xs">
-                            <div className="font-semibold text-amber-300">&ldquo;{t.phrase}&rdquo;</div>
+                          <div key={idx} className="rounded-xl border border-[#ead9bf] bg-[#fbf3e6] p-2.5 text-xs">
+                            <div className="font-semibold text-[var(--warning)]">&ldquo;{t.phrase}&rdquo;</div>
                             <p className="mt-1 text-[var(--foreground)]/80">{t.reason}</p>
                           </div>
                         ))}
@@ -377,7 +386,7 @@ export function AnalysisSheet({
                 </Badge>
                 {extAnalysis.reliabilityScore && (
                   <span className="text-xs font-mono text-[var(--muted)]">
-                    Reliability Score: <span className="font-bold text-white">{extAnalysis.reliabilityScore}/100</span>
+                    Reliability Score: <span className="font-bold text-[var(--foreground)]">{extAnalysis.reliabilityScore}/100</span>
                   </span>
                 )}
               </div>
@@ -404,7 +413,7 @@ export function AnalysisSheet({
                   </h4>
                   <div className="space-y-2">
                     {extAnalysis.keyQuotes.map((q, idx) => (
-                      <div key={idx} className="rounded-xl border border-white/5 bg-white/[0.02] p-3 text-xs">
+                      <div key={idx} className="rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3 text-xs">
                         <blockquote className="italic text-[var(--foreground)] leading-snug">
                           &ldquo;{q.text}&rdquo;
                         </blockquote>
@@ -428,14 +437,14 @@ export function AnalysisSheet({
               </p>
 
               {extAnalysis.omissions && extAnalysis.omissions.length > 0 && (
-                <div className="mt-4 rounded-xl border border-white/5 bg-white/[0.02] p-3 text-xs">
-                  <h4 className="font-semibold text-amber-300 uppercase tracking-wider text-[10px] mb-1.5">
+                <div className="mt-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3 text-xs">
+                  <h4 className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--warning)]">
                     Noteworthy Narrative Divergences / Omissions
                   </h4>
                   <ul className="space-y-1 text-[var(--foreground)]/80">
                     {extAnalysis.omissions.map((om, idx) => (
                       <li key={idx} className="flex items-start gap-1.5">
-                        <span className="text-amber-300">·</span>
+                        <span className="text-[var(--warning)]">·</span>
                         <span>{om}</span>
                       </li>
                     ))}
@@ -455,7 +464,7 @@ export function AnalysisSheet({
           )}
 
           {/* User Feedback Loop Calibration */}
-          <div className="rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-4 text-xs">
+          <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--background)] p-4 text-xs">
             <div className="flex items-center justify-between gap-3">
               <span className="text-[var(--muted)]">Was this multi-dimensional analysis accurate?</span>
               <div className="flex items-center gap-1.5">
@@ -480,7 +489,7 @@ export function AnalysisSheet({
               </div>
             </div>
             {feedbackGiven && (
-              <p className="mt-2 text-[11px] text-emerald-400 flex items-center gap-1">
+              <p className="mt-2 flex items-center gap-1 text-[11px] text-[var(--success)]">
                 <CheckCircle2 className="size-3" /> Thank you. Your feedback helps calibrate our bias scoring algorithms.
               </p>
             )}

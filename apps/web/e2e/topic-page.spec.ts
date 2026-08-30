@@ -1,21 +1,21 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("Topic Intelligence UI & UX", () => {
+test.describe("Signal Ledger UI & UX", () => {
   test("renders executive briefing, deltas, developments, audio player and 4-panel analysis", async ({ page }) => {
     await page.goto("/");
 
     // 1. Topic Hero & Breadcrumbs
     await expect(page.getByRole("heading", { name: /Russia–Ukraine War/ })).toBeVisible();
     await expect(page.getByText("Today's situation")).toBeVisible();
-    await expect(page.getByText("Audio Intelligence")).toBeVisible();
-    await expect(page.getByText("60s AI Briefing")).toBeVisible();
+    await expect(page.getByText("Audio briefing")).toBeVisible();
+    await expect(page.getByText("60-second briefing")).toBeVisible();
 
     // 2. Deltas List
     await expect(page.getByText("Russian drone activity increased")).toBeVisible();
     await expect(page.getByText("Front line around Pokrovsk largely unchanged")).toBeVisible();
 
     // 3. Clustered Developments Table
-    await expect(page.getByText("Today's major developments")).toBeVisible();
+    await expect(page.getByText("Major developments")).toBeVisible();
     await expect(page.getByText("Russian drone attack")).toBeVisible();
 
     // 4. Articles List & Search
@@ -101,7 +101,53 @@ test.describe("Topic Intelligence UI & UX", () => {
     expect(response.status()).toBe(200);
     const json = await response.json();
     expect(json.status).toBe("ok");
-    expect(json.service).toBe("news-web");
+    expect(json.service).toBe("news");
     expect(json.timestamp).toBeDefined();
+  });
+
+  test("Signal Ledger shell stays branded and readable at narrow widths", async ({ browser }) => {
+    for (const width of [320, 390, 1280]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const consoleErrors: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(message.text());
+      });
+
+      await page.goto("/");
+      await expect(page.getByRole("link", { name: "Signal Ledger home" })).toBeVisible();
+      if (width >= 640) {
+        await expect(page.getByRole("img", { name: "Signal Ledger" })).toBeVisible();
+      }
+
+      const hasHorizontalOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1,
+      );
+      expect(hasHorizontalOverflow, `horizontal overflow at ${width}px`).toBe(false);
+      expect(consoleErrors, `console errors at ${width}px`).toEqual([]);
+      await page.close();
+    }
+  });
+
+  test("important compact controls keep touch targets and state semantics", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto("/");
+
+    const refresh = page.getByRole("button", { name: "Refresh briefing" });
+    const expand = page.getByRole("button", { name: "Expand development details" }).first();
+    const grid = page.getByRole("button", { name: "Grid view" });
+    const list = page.getByRole("button", { name: "List view" });
+
+    for (const control of [refresh, expand, grid, list]) {
+      const size = await control.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { width: rect.width, height: rect.height };
+      });
+      expect(size.width, "control width").toBeGreaterThanOrEqual(36);
+      expect(size.height, "control height").toBeGreaterThanOrEqual(36);
+    }
+
+    await expect(grid).toHaveAttribute("aria-pressed", "false");
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
   });
 });

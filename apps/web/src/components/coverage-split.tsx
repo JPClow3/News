@@ -23,7 +23,7 @@ export function CoverageSplitBar({
 
   return (
     <div
-      className={cn("flex h-2 w-full overflow-hidden rounded-full bg-white/5", className)}
+      className={cn("flex h-2 w-full overflow-hidden rounded-full bg-[var(--background)]", className)}
       aria-label={`Coverage: ${coverage.left}% left, ${coverage.center}% center, ${coverage.right}% right`}
     >
       {segments

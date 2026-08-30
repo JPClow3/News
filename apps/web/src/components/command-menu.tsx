@@ -8,12 +8,17 @@ import {
   Search,
   Compass,
   Scale,
-  Sparkles,
+  FileSearch,
   ArrowRight,
   Bookmark,
   Settings,
 } from "lucide-react";
-import { getAllTopics, MOCK_ARTICLES, OUTLETS_DIRECTORY } from "@/lib/mock-data";
+import { MOCK_ARTICLES, OUTLETS_DIRECTORY, type MockArticle } from "@/lib/mock-data";
+import { TopicIcon } from "./topic-icon";
+import { useTopicCatalog } from "@/lib/topic-catalog";
+
+type SearchArticle = Pick<MockArticle, "id" | "topicSlug" | "title" | "outletName" | "snippet"> & { excerpt?: string | null };
+type SearchOutlet = { id: string; name: string; domain: string; category: string; baselineLean: number | null; reliabilityScore: number | null; description: string };
 
 export function CommandMenu({
   open,
@@ -30,7 +35,9 @@ export function CommandMenu({
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const allTopics = getAllTopics();
+  const allTopics = useTopicCatalog();
+  const [catalogArticles, setCatalogArticles] = useState<SearchArticle[]>([]);
+  const [catalogOutlets, setCatalogOutlets] = useState<SearchOutlet[]>([]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -43,6 +50,33 @@ export function CommandMenu({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, onOpenChange]);
 
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch("/api/catalog")
+      .then((response) => response.ok ? response.json() as Promise<{ articles?: SearchArticle[]; outlets?: SearchOutlet[] }> : null)
+      .then((payload: { articles?: SearchArticle[]; outlets?: SearchOutlet[] } | null) => {
+        if (cancelled || !payload) return;
+        setCatalogArticles((payload.articles ?? []).map((article) => ({
+          ...article,
+          snippet: article.snippet ?? article.excerpt ?? "",
+        })));
+        setCatalogOutlets((payload.outlets ?? []).map((outlet) => ({
+          id: outlet.id,
+          name: outlet.name,
+          domain: outlet.domain,
+          baselineLean: outlet.baselineLean ?? null,
+          category: outlet.category ?? "Live outlet",
+          reliabilityScore: outlet.reliabilityScore ?? null,
+          description: outlet.description ?? "Live outlet record; editorial metadata has not been calibrated yet.",
+        })));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   const q = query.toLowerCase().trim();
 
   const matchingTopics = allTopics.filter(
@@ -52,14 +86,20 @@ export function CommandMenu({
       t.description.toLowerCase().includes(q),
   );
 
-  const matchingArticles = MOCK_ARTICLES.filter(
+  const allArticles = [...catalogArticles, ...MOCK_ARTICLES].filter(
+    (article, index, list) => list.findIndex((candidate) => candidate.id === article.id) === index,
+  );
+  const matchingArticles = allArticles.filter(
     (a) =>
       a.title.toLowerCase().includes(q) ||
       a.outletName.toLowerCase().includes(q) ||
       a.snippet?.toLowerCase().includes(q),
   ).slice(0, 4);
 
-  const matchingOutlets = OUTLETS_DIRECTORY.filter(
+  const allOutlets = [...OUTLETS_DIRECTORY, ...catalogOutlets].filter(
+    (outlet, index, list) => list.findIndex((candidate) => candidate.id === outlet.id || candidate.domain === outlet.domain) === index,
+  );
+  const matchingOutlets = allOutlets.filter(
     (o) =>
       o.name.toLowerCase().includes(q) ||
       o.category.toLowerCase().includes(q) ||
@@ -88,7 +128,7 @@ export function CommandMenu({
               autoFocus
               className="flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder-[var(--muted)] focus:outline-none"
             />
-            <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-[var(--card-border)] bg-white/5 px-1.5 py-0.5 text-[10px] font-mono text-[var(--muted)]">
+            <kbd className="hidden items-center gap-0.5 rounded border border-[var(--card-border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] sm:inline-flex">
               ESC
             </kbd>
           </div>
@@ -107,16 +147,16 @@ export function CommandMenu({
                       onOpenChange(false);
                       onOpenExplore?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] hover:bg-white/5 transition-colors"
+                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
                   >
                     <Compass className="size-4 text-[var(--accent)]" />
                     <span>Explore All Topics</span>
                   </button>
                   <button
                     onClick={() => navigateTo("/outlets")}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] hover:bg-white/5 transition-colors"
+                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
                   >
-                    <Scale className="size-4 text-purple-400" />
+                    <Scale className="size-4 text-[var(--accent)]" />
                     <span>Media Bias Spectrum</span>
                   </button>
                   <button
@@ -124,9 +164,9 @@ export function CommandMenu({
                       onOpenChange(false);
                       onOpenSaved?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] hover:bg-white/5 transition-colors"
+                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
                   >
-                    <Bookmark className="size-4 text-emerald-400" />
+                    <Bookmark className="size-4 text-[var(--success)]" />
                     <span>Saved Articles</span>
                   </button>
                   <button
@@ -134,9 +174,9 @@ export function CommandMenu({
                       onOpenChange(false);
                       onOpenSettings?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] hover:bg-white/5 transition-colors"
+                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
                   >
-                    <Settings className="size-4 text-amber-400" />
+                    <Settings className="size-4 text-[var(--warning)]" />
                     <span>Preferences & Settings</span>
                   </button>
                 </div>
@@ -153,10 +193,12 @@ export function CommandMenu({
                   <button
                     key={topic.slug}
                     onClick={() => navigateTo(`/topic/${topic.slug}`)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-white/5 group"
+                    className="group flex w-full items-center justify-between gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[var(--accent-soft)]"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-xl shrink-0" aria-hidden>{topic.icon}</span>
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                        <TopicIcon slug={topic.slug} icon={topic.icon} className="size-4" />
+                      </span>
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)] transition-colors truncate">
                           {topic.displayName}
@@ -182,14 +224,14 @@ export function CommandMenu({
                   <button
                     key={outlet.id}
                     onClick={() => navigateTo(`/outlets#${outlet.id}`)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-white/5 group"
+                    className="group flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-[var(--accent-soft)]"
                   >
                     <div>
                       <p className="text-xs font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
                         {outlet.name}
                       </p>
                       <p className="text-[11px] text-[var(--muted)]">
-                        {outlet.category} · Score: {outlet.baselineLean > 0 ? `+${outlet.baselineLean}` : outlet.baselineLean} ({outlet.reliabilityScore}% reliability)
+                        {outlet.category} · Score: {outlet.baselineLean === null ? "Not calibrated" : outlet.baselineLean > 0 ? `+${outlet.baselineLean}` : outlet.baselineLean} ({outlet.reliabilityScore === null ? "unrated" : `${outlet.reliabilityScore}%`} reliability)
                       </p>
                     </div>
                     <Scale className="size-3.5 text-[var(--muted)]" />
@@ -202,21 +244,21 @@ export function CommandMenu({
             {matchingArticles.length > 0 && (
               <div className="space-y-1">
                 <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  Recent Verified Articles
+                  Recent Articles
                 </p>
                 {matchingArticles.map((article) => (
                   <button
                     key={article.id}
                     onClick={() => navigateTo(`/topic/${article.topicSlug}`)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-white/5 group"
+                    className="group flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-[var(--accent-soft)]"
                   >
                     <div className="min-w-0 flex-1">
                       <span className="text-[10px] font-semibold text-[var(--accent)]">{article.outletName}</span>
-                      <p className="truncate text-xs font-medium text-[var(--foreground)] group-hover:text-white">
+                      <p className="truncate text-xs font-medium text-[var(--foreground)]">
                         {article.title}
                       </p>
                     </div>
-                    <Sparkles className="size-3.5 shrink-0 text-emerald-400" />
+                    <FileSearch className="size-3.5 shrink-0 text-[var(--success)]" />
                   </button>
                 ))}
               </div>
@@ -230,9 +272,9 @@ export function CommandMenu({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between border-t border-[var(--card-border)] bg-black/20 px-4 py-2 text-[11px] text-[var(--muted)]">
-            <span>Press <kbd className="rounded border border-white/10 px-1 py-0.2 font-mono text-[10px]">ESC</kbd> to close</span>
-            <span>Use ↑↓ to navigate</span>
+          <div className="flex items-center justify-between border-t border-[var(--card-border)] bg-[var(--background)] px-4 py-2 text-[11px] text-[var(--muted)]">
+            <span>Press <kbd className="rounded border border-[var(--card-border)] px-1 py-0.2 font-mono text-[10px]">ESC</kbd> to close</span>
+            <span>Use arrow keys to navigate</span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

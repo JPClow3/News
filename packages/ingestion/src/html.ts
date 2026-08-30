@@ -36,6 +36,11 @@ const DROP_TAGS = new Set([
   "form",
   "input",
   "button",
+  "nav",
+  "aside",
+  "header",
+  "footer",
+  "template",
 ]);
 
 export function stripHtml(html: string): string {
@@ -43,7 +48,7 @@ export function stripHtml(html: string): string {
 
   // Drop entire blocks we never want.
   out = out.replace(
-    /<(script|style|noscript|svg|iframe|form)\b[^>]*>[\s\S]*?<\/\1>/gi,
+    /<(script|style|noscript|svg|iframe|form|nav|aside|header|footer|template)\b[^>]*>[\s\S]*?<\/\1>/gi,
     " ",
   );
   out = out.replace(/<input\b[^>]*\/?>/gi, " ");
@@ -67,15 +72,60 @@ export function stripHtml(html: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
     .replace(/&#39;/g, "'")
     .replace(/&#(\d+);/g, (_, n: string) => {
       const code = Number(n);
       return Number.isFinite(code) ? String.fromCharCode(code) : " ";
+    })
+    .replace(/&#x([\da-f]+);/gi, (_, n: string) => {
+      const code = Number.parseInt(n, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : " ";
     });
 
   // Collapse whitespace.
   out = out.replace(/\s+/g, " ").trim();
   return out;
+}
+
+/**
+ * Prefer the publisher's article/main container when one is present. A plain
+ * body fallback keeps feeds from sites that render their article without a
+ * semantic container usable while avoiding a dependency on a DOM runtime.
+ */
+export function extractArticleText(html: string): string {
+  const markedBlocks = [
+    ...html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*data-testid=["']rich-text["'][^>]*>([\s\S]*?)<\/\1>/gi),
+  ]
+    .map((match) => stripHtml(match[2] ?? ""))
+    .filter((text) => text.length >= 30);
+  const markedText = markedBlocks.join(" ").replace(/\s+/g, " ").trim();
+  if (markedText.length >= 160) return markedText;
+
+  const articleParagraphs = [
+    ...html.matchAll(
+      /<p\b[^>]*(?:article-body|article__body|standard-paragraph|rich-text|entry-body)[^>]*>([\s\S]*?)<\/p>/gi,
+    ),
+  ]
+    .map((match) => stripHtml(match[1] ?? ""))
+    .filter((text) => text.length >= 30);
+  const paragraphText = articleParagraphs.join(" ").replace(/\s+/g, " ").trim();
+  if (paragraphText.length >= 160) return paragraphText;
+
+  const candidates = [
+    /<article\b[^>]*>([\s\S]*?)<\/article>/i,
+    /<main\b[^>]*>([\s\S]*?)<\/main>/i,
+    /<body\b[^>]*>([\s\S]*?)<\/body>/i,
+  ];
+
+  for (const pattern of candidates) {
+    const match = html.match(pattern);
+    if (!match?.[1]) continue;
+    const text = stripHtml(match[1]);
+    if (text.length >= 80) return text;
+  }
+
+  return stripHtml(html);
 }
 
 export function makeExcerpt(text: string, maxChars = 320): string {

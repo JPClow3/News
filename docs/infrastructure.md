@@ -1,6 +1,6 @@
 # Infrastructure
 
-> Deep-dive into every moving part: Cloudflare Workers runtime, Neon Postgres, R2 storage, networking, caching, scaling, failure modes, and disaster recovery. Step-by-step deployment runbooks live in [deployment.md](./deployment.md); operational workflows live in [devops.md](./devops.md).
+> Deep-dive into every moving part of Signal Ledger: Cloudflare Workers runtime, Neon Postgres, R2 storage, networking, caching, scaling, failure modes, and disaster recovery. Step-by-step deployment runbooks live in [deployment.md](./deployment.md); operational workflows live in [devops.md](./devops.md).
 
 ## Bird's-Eye View
 

@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Newspaper,
   Heart,
   Compass,
   Scale,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import { useUserStore } from "@/lib/user-store";
 import { cn } from "@/lib/utils";
+import { BrandMark } from "./brand-lockup";
 
 export function MobileNav({
   onOpenSearch,
@@ -28,7 +28,7 @@ export function MobileNav({
 
   return (
     <nav
-      className="fixed bottom-0 inset-x-0 z-40 border-t border-[var(--card-border)] bg-[var(--card)]/90 backdrop-blur-lg px-2 py-1.5 sm:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--card-border)] bg-[var(--card)]/95 px-2 py-1.5 shadow-[0_-8px_24px_rgba(56,66,72,0.08)] backdrop-blur-lg sm:hidden"
       aria-label="Mobile Navigation"
     >
       <div className="flex items-center justify-around">
@@ -39,18 +39,18 @@ export function MobileNav({
             "flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium transition-colors",
             pathname === "/" || pathname.startsWith("/topic")
               ? "text-[var(--accent)]"
-              : "text-[var(--muted)] hover:text-white",
+              : "text-[var(--muted)] hover:text-[var(--foreground)]",
           )}
         >
-          <Newspaper className="size-4" />
-          <span>Intelligence</span>
+          <BrandMark className="size-4" />
+          <span>Briefings</span>
         </Link>
 
         {/* Search */}
         <button
           type="button"
           onClick={onOpenSearch}
-          className="flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium text-[var(--muted)] hover:text-white transition-colors"
+          className="flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
         >
           <Search className="size-4" />
           <span>Search</span>
@@ -60,7 +60,7 @@ export function MobileNav({
         <button
           type="button"
           onClick={onOpenExplore}
-          className="flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium text-[var(--muted)] hover:text-white transition-colors"
+          className="flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
         >
           <Compass className="size-4" />
           <span>Explore</span>
@@ -71,7 +71,7 @@ export function MobileNav({
           href="/outlets"
           className={cn(
             "flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium transition-colors",
-            pathname === "/outlets" ? "text-[var(--accent)]" : "text-[var(--muted)] hover:text-white",
+            pathname === "/outlets" ? "text-[var(--accent-deep)]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
           )}
         >
           <Scale className="size-4" />
@@ -82,7 +82,7 @@ export function MobileNav({
         <button
           type="button"
           onClick={onOpenFollowing}
-          className="relative flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium text-[var(--muted)] hover:text-white transition-colors"
+          className="relative flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
         >
           <Heart className="size-4" />
           <span>Following</span>

@@ -3,21 +3,25 @@
  * `DATABASE_URL` is set, otherwise it returns null and callers should
  * fall back to mock data.
  *
- * This module is intentionally small — it only exposes the reads that the
- * topic page and pipeline triggers need today. Phase 2+ (clustering,
- * analysis, briefings) will add their own readers.
+ * This module is intentionally small — it exposes the persisted reads that
+ * the topic page, catalog, and pipeline triggers need today.
  */
 import "server-only";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { createDb, type Database } from "@news/db";
 import * as schema from "@news/db/schema";
+import { analysisSchema, type Analysis } from "@news/core";
 
 let cached: Database | null = null;
+let cachedUrl: string | null = null;
 
-export function getDb(): Database | null {
-  const url = process.env.DATABASE_URL;
+export function getDb(databaseUrl?: string): Database | null {
+  const url = databaseUrl ?? process.env.DATABASE_URL;
   if (!url) return null;
-  if (!cached) cached = createDb(url);
+  if (!cached || cachedUrl !== url) {
+    cached = createDb(url);
+    cachedUrl = url;
+  }
   return cached;
 }
 
@@ -29,8 +33,8 @@ export type TopicListItem = {
   status: "active" | "paused";
 };
 
-export async function listTopics(): Promise<TopicListItem[]> {
-  const db = getDb();
+export async function listTopics(databaseUrl?: string): Promise<TopicListItem[]> {
+  const db = getDb(databaseUrl);
   if (!db) return [];
   const rows = await db
     .select({
@@ -49,8 +53,11 @@ export type TopicDetail = TopicListItem & {
   query: Record<string, unknown>;
 };
 
-export async function getTopicBySlug(slug: string): Promise<TopicDetail | null> {
-  const db = getDb();
+export async function getTopicBySlug(
+  slug: string,
+  databaseUrl?: string,
+): Promise<TopicDetail | null> {
+  const db = getDb(databaseUrl);
   if (!db) return null;
   const rows = await db
     .select()
@@ -64,17 +71,23 @@ export type ArticleListItem = {
   id: string;
   topicId: string;
   outletId: string;
+  outletName: string;
+  outletDomain: string;
+  baselineLean: number | null;
   title: string;
   author: string | null;
   publishedAt: string;
+  excerpt: string | null;
+  wordCount: number | null;
   url: string;
 };
 
 export async function listArticlesForTopic(
   topicId: string,
   opts: { sinceHours?: number; limit?: number } = {},
+  databaseUrl?: string,
 ): Promise<ArticleListItem[]> {
-  const db = getDb();
+  const db = getDb(databaseUrl);
   if (!db) return [];
   const sinceHours = opts.sinceHours ?? 72;
   const limit = opts.limit ?? 200;
@@ -84,12 +97,18 @@ export async function listArticlesForTopic(
       id: schema.articles.id,
       topicId: schema.articles.topicId,
       outletId: schema.articles.outletId,
+      outletName: schema.outlets.name,
+      outletDomain: schema.outlets.domain,
+      baselineLean: schema.outlets.baselineLean,
       title: schema.articles.title,
       author: schema.articles.author,
       publishedAt: schema.articles.publishedAt,
+      excerpt: schema.articles.excerpt,
+      wordCount: schema.articles.wordCount,
       canonicalUrl: schema.articles.canonicalUrl,
     })
     .from(schema.articles)
+    .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
     .where(
       and(
         eq(schema.articles.topicId, topicId),
@@ -102,11 +121,203 @@ export async function listArticlesForTopic(
     id: r.id,
     topicId: r.topicId,
     outletId: r.outletId,
+    outletName: r.outletName,
+    outletDomain: r.outletDomain,
+    baselineLean: r.baselineLean,
     title: r.title,
     author: r.author,
     publishedAt: r.publishedAt.toISOString(),
+    excerpt: r.excerpt,
+    wordCount: r.wordCount,
     url: r.canonicalUrl,
   }));
+}
+
+export type TopicIntelligence = {
+  latestBriefing: {
+    situationMd: string;
+    updatedAt: string;
+    modelId: string;
+    promptVersion: string;
+  } | null;
+  historical: Array<{
+    date: string;
+    situationMd: string;
+    deltasCount: number;
+    eventsCount: number;
+  }>;
+  deltas: Array<{
+    id: string;
+    direction: "up" | "down" | "flat" | "new";
+    statement: string;
+    sourceArticleIds: string[];
+  }>;
+  events: Array<{
+    id: string;
+    title: string;
+    sourceCount: number;
+    coverage: { left: number; center: number; right: number } | null;
+    articleIds: string[];
+    lastUpdated: string;
+  }>;
+  analyses: Record<string, Analysis>;
+};
+
+function formatBriefingDate(value: string): string {
+  return new Date(`${value}T00:00:00.000Z`).toLocaleDateString("en", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/**
+ * Read the precomputed intelligence pipeline output for one topic. This
+ * function intentionally does not invent a briefing when a stage has not
+ * completed; callers can render the missing stage as pending.
+ */
+export async function getTopicIntelligence(
+  topicId: string,
+  articleIds: string[],
+  databaseUrl?: string,
+): Promise<TopicIntelligence> {
+  const db = getDb(databaseUrl);
+  const empty: TopicIntelligence = {
+    latestBriefing: null,
+    historical: [],
+    deltas: [],
+    events: [],
+    analyses: {},
+  };
+  if (!db) return empty;
+
+  const briefings = await db
+    .select()
+    .from(schema.briefings)
+    .where(eq(schema.briefings.topicId, topicId))
+    .orderBy(desc(schema.briefings.briefingDate))
+    .limit(7);
+  const briefingIds = briefings.map((briefing) => briefing.id);
+  const deltaRows = briefingIds.length
+    ? await db
+        .select()
+        .from(schema.deltas)
+        .where(inArray(schema.deltas.briefingId, briefingIds))
+        .orderBy(schema.deltas.rank)
+    : [];
+  const validArticleIds = new Set(articleIds);
+  const deltasByBriefing = new Map<string, typeof deltaRows>();
+  for (const row of deltaRows) {
+    const existing = deltasByBriefing.get(row.briefingId) ?? [];
+    existing.push(row);
+    deltasByBriefing.set(row.briefingId, existing);
+  }
+
+  const eventRows = await db
+    .select()
+    .from(schema.events)
+    .where(and(eq(schema.events.topicId, topicId), eq(schema.events.isMajor, true)))
+    .orderBy(desc(schema.events.lastUpdatedAt))
+    .limit(12);
+  const eventIds = eventRows.map((event) => event.id);
+  const memberships = eventIds.length
+    ? await db
+        .select({
+          eventId: schema.eventArticles.eventId,
+          articleId: schema.eventArticles.articleId,
+          outletId: schema.articles.outletId,
+        })
+        .from(schema.eventArticles)
+        .innerJoin(schema.articles, eq(schema.eventArticles.articleId, schema.articles.id))
+        .where(inArray(schema.eventArticles.eventId, eventIds))
+    : [];
+  const articleIdsByEvent = new Map<string, string[]>();
+  const outletIdsByEvent = new Map<string, Set<string>>();
+  for (const membership of memberships) {
+    if (!validArticleIds.has(membership.articleId)) continue;
+    const existing = articleIdsByEvent.get(membership.eventId) ?? [];
+    existing.push(membership.articleId);
+    articleIdsByEvent.set(membership.eventId, existing);
+    const outletIds = outletIdsByEvent.get(membership.eventId) ?? new Set<string>();
+    outletIds.add(membership.outletId);
+    outletIdsByEvent.set(membership.eventId, outletIds);
+  }
+
+  const analyses: Record<string, Analysis> = {};
+  if (articleIds.length > 0) {
+    const analysisRows = await db
+      .select({
+        articleId: schema.analyses.articleId,
+        version: schema.analyses.version,
+        framingScore: schema.analyses.framingScore,
+        framingConfidence: schema.analyses.framingConfidence,
+        panels: schema.analyses.panels,
+        framingProse: schema.analyses.framingProse,
+        comparisonProse: schema.analyses.comparisonProse,
+        modelId: schema.analyses.modelId,
+        promptVersion: schema.analyses.promptVersion,
+      })
+      .from(schema.analyses)
+      .where(and(inArray(schema.analyses.articleId, articleIds), eq(schema.analyses.status, "ok")))
+      .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt));
+
+    for (const row of analysisRows) {
+      if (analyses[row.articleId] || !row.panels || row.framingScore === null || row.framingConfidence === null || !row.framingProse) {
+        continue;
+      }
+      const parsed = analysisSchema.safeParse({
+        articleId: row.articleId,
+        version: row.version,
+        framingScore: row.framingScore,
+        framingConfidence: row.framingConfidence,
+        languageFindings: row.panels.languageFindings,
+        qualityChecklist: row.panels.qualityChecklist,
+        framingProse: row.framingProse,
+        comparisonProse: row.comparisonProse,
+        modelId: row.modelId,
+        promptVersion: row.promptVersion,
+      });
+      if (parsed.success) analyses[row.articleId] = parsed.data;
+    }
+  }
+
+  const latest = briefings[0] ?? null;
+  const latestDeltas = (latest ? deltasByBriefing.get(latest.id) ?? [] : []).map((delta) => ({
+    id: delta.id,
+    direction: delta.direction,
+    statement: delta.statement,
+    sourceArticleIds: (delta.sourceArticleIds ?? []).filter((id) => validArticleIds.has(id)),
+  }));
+
+  return {
+    latestBriefing: latest
+      ? {
+          situationMd: latest.situationMd,
+          updatedAt: latest.updatedAt.toISOString(),
+          modelId: latest.modelId,
+          promptVersion: latest.promptVersion,
+        }
+      : null,
+    historical: briefings.map((briefing) => ({
+      date: formatBriefingDate(briefing.briefingDate),
+      situationMd: briefing.situationMd,
+      deltasCount: deltasByBriefing.get(briefing.id)?.length ?? 0,
+      eventsCount: eventRows.filter((event) => event.lastUpdatedAt >= briefing.updatedAt).length,
+    })),
+    deltas: latestDeltas,
+    events: eventRows.map((event) => ({
+      id: event.id,
+      title: event.title,
+      sourceCount: outletIdsByEvent.get(event.id)?.size ?? 0,
+      coverage:
+        event.coverageLeft !== null && event.coverageCenter !== null && event.coverageRight !== null
+          ? { left: event.coverageLeft, center: event.coverageCenter, right: event.coverageRight }
+          : null,
+      articleIds: articleIdsByEvent.get(event.id) ?? [],
+      lastUpdated: event.lastUpdatedAt.toISOString(),
+    })),
+    analyses,
+  };
 }
 
 export type OutletListItem = {
@@ -116,8 +327,46 @@ export type OutletListItem = {
   baselineLean: number | null;
 };
 
-export async function listOutlets(): Promise<OutletListItem[]> {
-  const db = getDb();
+export type CatalogArticle = {
+  id: string;
+  topicSlug: string;
+  title: string;
+  outletName: string;
+  outletDomain: string;
+  excerpt: string | null;
+  publishedAt: string;
+  url: string;
+};
+
+export async function listRecentArticlesForCatalog(
+  databaseUrl?: string,
+  limit = 100,
+): Promise<CatalogArticle[]> {
+  const db = getDb(databaseUrl);
+  if (!db) return [];
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select({
+      id: schema.articles.id,
+      topicSlug: schema.topics.slug,
+      title: schema.articles.title,
+      outletName: schema.outlets.name,
+      outletDomain: schema.outlets.domain,
+      excerpt: schema.articles.excerpt,
+      publishedAt: schema.articles.publishedAt,
+      url: schema.articles.canonicalUrl,
+    })
+    .from(schema.articles)
+    .innerJoin(schema.topics, eq(schema.articles.topicId, schema.topics.id))
+    .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
+    .where(gte(schema.articles.publishedAt, since))
+    .orderBy(desc(schema.articles.publishedAt))
+    .limit(limit);
+  return rows.map((row) => ({ ...row, publishedAt: row.publishedAt.toISOString() }));
+}
+
+export async function listOutlets(databaseUrl?: string): Promise<OutletListItem[]> {
+  const db = getDb(databaseUrl);
   if (!db) return [];
   const rows = await db
     .select({

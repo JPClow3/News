@@ -1,10 +1,11 @@
 import { SiteHeader } from "@/components/site-header";
+import { BRAND_DESCRIPTION, BRAND_NAME } from "@/lib/brand";
 import { UserStoreProvider } from "@/lib/user-store";
 import "./globals.css";
 
 export const metadata = {
-  title: "News — Topic Intelligence",
-  description: "Continuous evolving models, daily deltas, clustered developments, and transparent multi-dimensional bias analyses.",
+  title: `${BRAND_NAME} — Living Briefings`,
+  description: BRAND_DESCRIPTION,
   manifest: "/manifest.webmanifest",
 };
 

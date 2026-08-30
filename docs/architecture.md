@@ -1,6 +1,6 @@
 # Architecture
 
-> Target architecture for the topic intelligence PWA. Documentation phase — decisions recorded here guide implementation.
+> Target architecture for the Signal Ledger topic-briefing PWA. Documentation phase — decisions recorded here guide implementation.
 
 ## System Overview
 
@@ -61,10 +61,10 @@ apps/
 packages/
   db/             # Drizzle schema + migrations (pgvector)        [implemented]
   core/           # domain types + scoring logic (Topic, Analysis, Delta) [implemented]
-  ingestion/      # fetch → parse → dedupe → embed               [planned]
-  clustering/     # event clustering (vector similarity + recency window) [planned]
-  analysis/       # LLM analysis: framing, language, quality panels [planned]
-  briefing/       # situation summary generation + delta computation [planned]
+  ingestion/      # fetch → parse → dedupe → snapshot → embed    [implemented]
+  clustering/     # deterministic event clustering contract (vector similarity + recency window)
+  analysis/       # validated LLM analysis contract: framing, language, quality panels
+  briefing/       # validated situation summary and evidence/delta contract
 tooling/
   tsconfig/       # shared TS config
 ```
@@ -76,9 +76,9 @@ Dependency rule: `apps/web` may import from all packages; packages depend only o
 1. **Ingest** (cron, every N minutes): pull from news APIs/RSS for all active topics → extract clean text → store snapshot in R2 → normalize into `articles` rows.
 2. **Dedupe**: URL canonicalization + title/embedding similarity; syndicated copies link to a canonical article.
 3. **Embed**: article text → embedding vector (`pgvector`) stored with the row.
-4. **Cluster**: within each topic, group recent articles into `events` using embedding similarity above threshold inside a time window; assign human-readable event titles (LLM-generated).
-5. **Analyze** (per new article): LLM produces the four analysis dimensions (see [bias-scoring.md](./bias-scoring.md)); results stored in `analyses`, keyed to article + model version.
-6. **Brief** (per topic): generate/refresh today's situation summary; diff against yesterday's model to produce deltas; compute per-event coverage splits from member analyses.
+4. **Cluster**: `@news/clustering` deterministically groups recent articles inside the configured similarity/window contract; persistence and title generation are worker responsibilities.
+5. **Analyze** (per new article): `@news/analysis` validates the four analysis dimensions (see [bias-scoring.md](./bias-scoring.md)) before persistence; provider and retry orchestration are worker responsibilities.
+6. **Brief** (per topic): `@news/briefing` validates the situation summary and rejects deltas without topic evidence; generation and persistence are worker responsibilities.
 7. **Serve**: topic page reads precomputed briefing, deltas, events, and analyses — no LLM calls in the request path.
 
 ## Key Design Decisions

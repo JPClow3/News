@@ -1,6 +1,6 @@
 # @news/core
 
-> Domain types, Zod validation schemas, and bias/quality scoring algorithms for the Topic Intelligence platform.
+> Domain types, Zod validation schemas, and bias/quality scoring algorithms for the Signal Ledger platform.
 
 ## Overview
 

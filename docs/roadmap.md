@@ -1,4 +1,4 @@
-# Roadmap
+# Signal Ledger roadmap
 
 > Phased delivery plan. Each phase ends with something demoable. Stack and architecture references: [architecture.md](./architecture.md), [data-model.md](./data-model.md), [bias-scoring.md](./bias-scoring.md).
 

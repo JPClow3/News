@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { ArticleList } from "@/components/article-list";
-import { DeltasList } from "@/components/deltas-list";
 import { EventsTable } from "@/components/events-table";
-import { LiveIndicator, TopicHero } from "@/components/topic-hero";
+import { TopicHero } from "@/components/topic-hero";
 import { SituationBriefing } from "@/components/situation-briefing";
 import { TopicSwitcher } from "@/components/topic-switcher";
 import { ExploreModal } from "@/components/explore-modal";
@@ -13,7 +13,8 @@ import {
   getTopicBySlug,
   getArticlesForTopic,
 } from "@/lib/mock-data";
-import { relativeTime } from "@/lib/utils";
+import type { MockArticle, RichTopic } from "@/lib/mock-data";
+import { useUserStore } from "@/lib/user-store";
 
 function Section({
   title,
@@ -26,30 +27,55 @@ function Section({
 }) {
   return (
     <section className={`mt-10 ${className ?? ""}`}>
-      <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-        {title}
-      </h2>
+      <div className="ledger-rule flex items-center gap-3 pl-10">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent-deep)]">
+          {title}
+        </h2>
+        <span className="h-px flex-1 bg-[var(--card-border)]" />
+      </div>
       <div className="mt-4">{children}</div>
     </section>
   );
 }
 
-export function TopicView({ slug = "russia-ukraine-war" }: { slug?: string }) {
-  const topic = getTopicBySlug(slug) || getTopicBySlug("russia-ukraine-war")!;
-  const articles = getArticlesForTopic(topic.slug);
+export function TopicView({
+  slug = "russia-ukraine-war",
+  initialTopic,
+  initialArticles,
+}: {
+  slug?: string;
+  initialTopic?: RichTopic;
+  initialArticles?: MockArticle[];
+}) {
+  const topic = initialTopic ?? getTopicBySlug(slug) ?? getTopicBySlug("russia-ukraine-war")!;
+  const articles = React.useMemo(
+    () => initialArticles ?? getArticlesForTopic(topic.slug),
+    [initialArticles, topic.slug],
+  );
+  const router = useRouter();
+  const { isLoaded, preferences, rememberTopic } = useUserStore();
 
   const [selectedEventFilter, setSelectedEventFilter] = useState<string | null>(null);
   const [exploreOpen, setExploreOpen] = useState(false);
-  const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleRefresh = () => {
-    setLastRefreshed(new Date());
+    setIsRefreshing(true);
+    router.refresh();
+    window.setTimeout(() => setIsRefreshing(false), 1200);
   };
 
+  React.useEffect(() => {
+    if (isLoaded && preferences.offlineEnabled) rememberTopic(topic, articles);
+    // The store method is stable for the lifetime of the provider. The topic
+    // and article references are the meaningful cache invalidation keys.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, topic, articles, preferences.offlineEnabled]);
+
   return (
-    <main className="mx-auto max-w-5xl px-4 sm:px-6 pb-24 pt-4 sm:pt-6">
+    <main className="mx-auto max-w-[1400px] px-4 pb-24 pt-5 sm:px-6 sm:pt-8">
       {/* Top Topic Switcher Carousel */}
-      <div className="mb-4">
+      <div className="mb-7 border-b border-[var(--card-border)] pb-3">
         <TopicSwitcher
           currentSlug={topic.slug}
           onOpenExplore={() => setExploreOpen(true)}
@@ -59,53 +85,40 @@ export function TopicView({ slug = "russia-ukraine-war" }: { slug?: string }) {
       {/* Hero Header */}
       <TopicHero
         title={topic.displayName}
-        icon={topic.icon}
         slug={topic.slug}
         category={topic.category}
         description={topic.description}
+        updatedAt={isRefreshing ? "Refreshing…" : topic.provenance.lastUpdated}
+        briefingStatus={topic.provenance.briefingStatus}
+        onRefresh={handleRefresh}
+        dataWindow={initialArticles !== undefined ? "last 7 days" : "last 24 hours"}
       />
 
-      {/* Live Status Indicator Bar */}
-      <div className="mt-4 flex items-center justify-between">
-        <span className="text-xs font-medium text-[var(--muted)]">
-          {topic.provenance.articlesAnalyzed} sources synthesized today
-        </span>
-        <LiveIndicator
-          updatedAt={relativeTime(lastRefreshed.toISOString())}
-          onRefresh={handleRefresh}
-        />
-      </div>
-
-      {/* Main Grid: Situation + Articles vs Sidebar Deltas + Events */}
-      <div className="grid gap-10 lg:grid-cols-[1fr_370px]">
+      {/* Main Grid: Briefing + Reports vs Development Context */}
+      <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_370px]">
         <div className="min-w-0">
-          {/* Situation Section */}
-          <Section title="Today's situation">
-            <SituationBriefing topic={topic} />
+          <Section title="Briefing" className="mt-0">
+            <SituationBriefing
+              topic={topic}
+              articles={articles}
+              autoPlayAudio={preferences.autoPlayAudio}
+            />
           </Section>
 
-          {/* Articles Section */}
-          <Section title="Articles & Bias Analyses">
+          <Section title="Top reports" className="mt-10">
             <ArticleList
               articles={articles}
               selectedEventFilter={selectedEventFilter}
               onClearEventFilter={() => setSelectedEventFilter(null)}
+              compactView={preferences.compactView}
+              spectrumStyle={preferences.spectrumStyle}
             />
           </Section>
         </div>
 
         {/* Sidebar */}
         <aside className="min-w-0 space-y-10 lg:sticky lg:top-20 lg:self-start">
-          {/* Deltas Section */}
-          <Section title="What's changed since yesterday" className="mt-0">
-            <DeltasList
-              deltas={topic.deltas}
-              articles={articles}
-            />
-          </Section>
-
-          {/* Events Section */}
-          <Section title="Today's major developments" className="mt-0">
+          <Section title="Major developments" className="mt-0">
             <EventsTable
               events={topic.events}
               articles={articles}

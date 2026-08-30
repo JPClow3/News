@@ -10,4 +10,7 @@ declare module "../.open-next/worker.js" {
     fetch: (request: Request, env: unknown, ctx: ExecutionContext) => Promise<Response>;
   };
   export default handler;
+  export class DOQueueHandler {}
+  export class DOShardedTagCache {}
+  export class BucketCachePurge {}
 }

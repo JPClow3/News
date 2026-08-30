@@ -8,7 +8,7 @@ export async function GET() {
   return NextResponse.json(
     {
       status: "ok",
-      service: "news-web",
+      service: "news",
       timestamp: new Date().toISOString(),
       uptimeSeconds,
     },

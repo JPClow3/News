@@ -1,8 +1,10 @@
 # Product Specification
 
-> Topic intelligence news app — documentation phase, pre-code.
+> Signal Ledger topic-briefing app — product documentation and interaction contract.
 
 ## Vision
+
+Signal Ledger helps people follow complex subjects without losing the thread of the story.
 
 The core interaction is not *"show me news about Ukraine."* It is:
 

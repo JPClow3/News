@@ -8,12 +8,12 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-[var(--accent)] text-white shadow hover:bg-[var(--accent)]/85 active:scale-[0.98]",
+          "bg-[var(--accent-deep)] text-white shadow-sm hover:bg-[var(--accent)] active:scale-[0.98]",
         outline:
-          "border border-[var(--card-border)] bg-transparent hover:bg-white/5 active:scale-[0.98]",
-        ghost: "hover:bg-white/5 active:scale-[0.98]",
+          "border border-[var(--card-border)] bg-white/60 text-[var(--foreground)] hover:border-[#b8d7df] hover:bg-[var(--accent-soft)] active:scale-[0.98]",
+        ghost: "text-[var(--foreground)] hover:bg-[var(--accent-soft)] active:scale-[0.98]",
         secondary:
-          "bg-white/[0.06] text-[var(--foreground)] hover:bg-white/[0.1] active:scale-[0.98]",
+          "bg-[#edf1ef] text-[var(--foreground)] hover:bg-[#e2ebe8] active:scale-[0.98]",
       },
       size: {
         default: "h-9 px-4 py-2",

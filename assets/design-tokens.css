@@ -1,0 +1,20 @@
+:root {
+  --brand-name: "Signal Ledger";
+  --brand-paper: #f6f4ef;
+  --brand-bright-paper: #fffdf9;
+  --brand-ink-navy: #22344a;
+  --brand-quiet-ink: #6e7784;
+  --brand-ledger-line: #e2ddd4;
+  --brand-signal-blue: #318caf;
+  --brand-deep-signal: #176b8d;
+  --brand-signal-wash: #e5f2f5;
+  --brand-coral-marker: #d47c6d;
+  --brand-coral-wash: #f6e5e0;
+  --brand-sage-check: #4f8967;
+  --brand-sage-wash: #e6f0e8;
+  --brand-ledger-amber: #bd853d;
+  --brand-amber-wash: #fbf3e6;
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-interface: ui-sans-serif, system-ui, sans-serif;
+  --font-detail: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

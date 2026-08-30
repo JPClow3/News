@@ -12,7 +12,7 @@ export default defineConfig({
   webServer: {
     // Production server: immune to NODE_ENV quirks that break `next dev`
     // Tailwind processing, and closer to real usage.
-    command: "pnpm exec next start",
+    command: "pnpm run build && pnpm exec next start",
     url: "http://localhost:3000",
     reuseExistingServer: true,
     timeout: 120_000,

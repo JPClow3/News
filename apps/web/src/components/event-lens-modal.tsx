@@ -48,7 +48,7 @@ export function EventLensModal({
             </div>
             <Dialog.Close asChild>
               <button
-                className="rounded-md p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                className="rounded-md p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 aria-label="Close"
               >
                 <X className="size-4" />
@@ -57,7 +57,7 @@ export function EventLensModal({
           </div>
 
           {/* Coverage Split Bar */}
-          <div className="mt-5 rounded-xl border border-[var(--card-border)] bg-white/[0.02] p-4">
+          <div className="mt-5 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-4">
             <div className="mb-2 flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[var(--muted)]">
               <span>Political Coverage Distribution</span>
               <span className="text-[var(--foreground)]">{event.sourceCount} Outlets Reporting</span>
@@ -72,7 +72,7 @@ export function EventLensModal({
             </h4>
 
             {/* Left Lens */}
-            <div className="rounded-xl border border-blue-500/20 bg-blue-500/[0.03] p-4">
+            <div className="rounded-xl border border-[#cfe0ea] bg-[#f2f7fa] p-4">
               <div className="flex items-center gap-2">
                 <span className="size-2 rounded-full bg-[var(--left-color)]" />
                 <h5 className="text-xs font-semibold uppercase tracking-wider text-[var(--left-color)]">
@@ -85,7 +85,7 @@ export function EventLensModal({
             </div>
 
             {/* Center Lens */}
-            <div className="rounded-xl border border-slate-500/20 bg-slate-500/[0.03] p-4">
+            <div className="rounded-xl border border-[#e0dad2] bg-[#faf8f4] p-4">
               <div className="flex items-center gap-2">
                 <span className="size-2 rounded-full bg-[var(--center-color)]" />
                 <h5 className="text-xs font-semibold uppercase tracking-wider text-[var(--center-color)]">
@@ -98,7 +98,7 @@ export function EventLensModal({
             </div>
 
             {/* Right Lens */}
-            <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.03] p-4">
+            <div className="rounded-xl border border-[#efd3ce] bg-[#fff6f3] p-4">
               <div className="flex items-center gap-2">
                 <span className="size-2 rounded-full bg-[var(--right-color)]" />
                 <h5 className="text-xs font-semibold uppercase tracking-wider text-[var(--right-color)]">
@@ -120,34 +120,47 @@ export function EventLensModal({
               {memberArticles.map((art) => (
                 <div
                   key={art.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-white/[0.01] p-3 transition-colors hover:bg-white/[0.03]"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3 transition-colors hover:bg-[var(--accent-soft)]/45"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-xs">
                       <span className="font-semibold text-[var(--accent)]">{art.outletName}</span>
                       <span className="text-[var(--muted)]">·</span>
                       <span className="text-[var(--muted)] tabular-nums">
-                        {relativeTime(art.publishedAt)}
+                        <span suppressHydrationWarning>{relativeTime(art.publishedAt)}</span>
                       </span>
                     </div>
                     <p className="mt-1 truncate text-sm font-medium text-[var(--foreground)]">
                       {art.title}
                     </p>
                   </div>
-                  {onSelectArticle && art.analysis && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        onOpenChange(false);
-                        onSelectArticle(art);
-                      }}
-                      className="shrink-0 gap-1 text-xs text-[var(--accent)] hover:text-white"
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onSelectArticle && art.analysis && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onOpenChange(false);
+                          onSelectArticle(art);
+                        }}
+                        className="gap-1 text-xs text-[var(--accent-deep)] hover:text-[var(--foreground)]"
+                      >
+                        <span>Analysis</span>
+                        <ArrowUpRight className="size-3" />
+                      </Button>
+                    )}
+                    <a
+                      href={art.url}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex size-8 items-center justify-center rounded-lg text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                      aria-label={`Read original article: ${art.title}`}
+                      title="Read original article"
                     >
-                      <span>Analysis</span>
-                      <ArrowUpRight className="size-3" />
-                    </Button>
-                  )}
+                      <ArrowUpRight className="size-3.5" aria-hidden />
+                    </a>
+                  </div>
                 </div>
               ))}
             </div>

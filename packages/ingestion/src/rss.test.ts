@@ -33,6 +33,31 @@ const ATOM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </entry>
 </feed>`;
 
+const GDELT_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>ukraine russia: GDELT DOC API RSS Feed</title>
+    <item>
+      <title>Ukraine reports overnight drone attack</title>
+      <link>https://example.com/world/ukraine-drone-attack</link>
+      <pubDate>29 Aug 2026 22:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>`;
+
+const SOCIAL_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>#ukraine</title>
+    <item>
+      <guid>https://mastodon.social/@analyst/123</guid>
+      <link>https://mastodon.social/@analyst/123</link>
+      <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+      <description>&lt;p&gt;Ukraine infrastructure update &lt;a href="https://example.com/report"&gt;source&lt;/a&gt;&lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>`;
+
 describe("parseRssFeed", () => {
   it("parses RSS 2.0 items with author, date, and excerpt", () => {
     const items = parseRssFeed(RSS_XML);
@@ -58,6 +83,23 @@ describe("parseRssFeed", () => {
     expect(first?.title).toBe("Atom title");
     expect(first?.author).toBe("Atom Author");
     expect(first?.publishedAt.toISOString()).toBe("2026-08-26T04:30:00.000Z");
+  });
+
+  it("parses GDELT DOC RSS output", () => {
+    const items = parseRssFeed(GDELT_RSS_XML);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      title: "Ukraine reports overnight drone attack",
+      url: "https://example.com/world/ukraine-drone-attack",
+    });
+    expect(items[0]?.publishedAt.toISOString()).toBe("2026-08-29T22:00:00.000Z");
+  });
+
+  it("derives a title for social RSS items that only provide a description", () => {
+    const items = parseRssFeed(SOCIAL_RSS_XML);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.title).toBe("Ukraine infrastructure update source");
+    expect(items[0]?.excerpt).toContain("<p>Ukraine infrastructure update");
   });
 
   it("returns empty array for unrecognized XML", () => {

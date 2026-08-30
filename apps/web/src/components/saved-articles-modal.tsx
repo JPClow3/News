@@ -3,9 +3,9 @@
 import * as React from "react";
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bookmark, Sparkles, Trash2, X, ArrowUpRight } from "lucide-react";
+import { Bookmark, FileSearch, Trash2, X, ArrowUpRight } from "lucide-react";
 import { MOCK_ARTICLES, type MockArticle } from "@/lib/mock-data";
-import { useUserStore } from "@/lib/user-store";
+import { resolveSavedArticles, useUserStore } from "@/lib/user-store";
 import { AnalysisSheet } from "./analysis-sheet";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
@@ -18,10 +18,10 @@ export function SavedArticlesModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { savedArticleIds, toggleSaveArticle } = useUserStore();
+  const { savedArticleIds, cachedArticles, toggleSaveArticle } = useUserStore();
   const [selectedArticle, setSelectedArticle] = useState<MockArticle | null>(null);
 
-  const savedArticles = MOCK_ARTICLES.filter((a) => savedArticleIds.includes(a.id));
+  const savedArticles = resolveSavedArticles(savedArticleIds, cachedArticles, MOCK_ARTICLES);
 
   return (
     <>
@@ -32,8 +32,8 @@ export function SavedArticlesModal({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-                    <Bookmark className="size-4 fill-emerald-400" />
+                  <span className="flex size-7 items-center justify-center rounded-lg bg-[#edf5ee] text-[var(--success)]">
+                    <Bookmark className="size-4 fill-[#b8d7c0]" />
                   </span>
                   <Dialog.Title className="text-xl font-bold text-[var(--foreground)]">
                     Saved Articles ({savedArticles.length})
@@ -44,7 +44,7 @@ export function SavedArticlesModal({
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
-                <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white">
+                <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]">
                   <X className="size-4" />
                 </button>
               </Dialog.Close>
@@ -63,12 +63,12 @@ export function SavedArticlesModal({
                 savedArticles.map((article) => (
                   <div
                     key={article.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-4 transition-colors hover:bg-white/[0.03]"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 transition-colors hover:bg-[var(--accent-soft)]/45"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[var(--accent)]">{article.outletName}</span>
-                        <span className="text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
+                        <span suppressHydrationWarning className="text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
                       </div>
                       <p className="mt-1.5 font-medium text-sm text-[var(--foreground)] leading-snug">
                         {article.title}
@@ -80,16 +80,16 @@ export function SavedArticlesModal({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between border-t border-white/5 pt-2.5">
+                    <div className="flex items-center justify-between border-t border-[var(--card-border)] pt-2.5">
                       <div className="flex items-center gap-2">
                         {article.analysis ? (
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => setSelectedArticle(article)}
-                            className="h-7 gap-1 px-2 text-xs text-[var(--accent)] hover:text-white"
+                        className="h-7 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:text-[var(--foreground)]"
                           >
-                            <Sparkles className="size-3" />
+                            <FileSearch className="size-3" />
                             <span>View Bias Analysis</span>
                             <ArrowUpRight className="size-3" />
                           </Button>
@@ -98,12 +98,21 @@ export function SavedArticlesModal({
                             Pending Analysis
                           </Badge>
                         )}
+                        <a
+                          href={article.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                        >
+                          Read original
+                          <ArrowUpRight className="size-3" aria-hidden />
+                        </a>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => toggleSaveArticle(article.id)}
-                        className="rounded p-1 text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
+                        className="rounded p-1 text-xs text-[var(--danger)] transition-colors hover:bg-[#fbefed]"
                         title="Remove bookmark"
                       >
                         <Trash2 className="size-3.5" />

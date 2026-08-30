@@ -3,13 +3,13 @@
 import * as React from "react";
 import { useState } from "react";
 import { motion } from "framer-motion";
+import Image from "next/image";
 import {
   Activity,
   Check,
   Plus,
   RefreshCw,
   Share2,
-  Sparkles,
 } from "lucide-react";
 import { useUserStore } from "@/lib/user-store";
 import { Button } from "./ui/button";
@@ -41,18 +41,18 @@ export function LiveIndicator({
       )}
     >
       <span className="relative flex size-2">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-        <span className="relative inline-flex size-2 rounded-full bg-emerald-400" />
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--success)] opacity-40" />
+        <span className="relative inline-flex size-2 rounded-full bg-[var(--success)]" />
       </span>
-      <Activity className="size-3.5" aria-hidden />
+      <Activity className="size-3.5 text-[var(--accent)]" aria-hidden />
       <span>Updated {updatedAt}</span>
       {onRefresh && (
         <button
           type="button"
           onClick={handleRefreshClick}
-          aria-label="Refresh intelligence model"
-          className="rounded p-1 text-[var(--muted)] hover:bg-white/5 hover:text-white transition-colors ml-1"
-          title="Refresh intelligence model"
+          aria-label="Refresh briefing"
+          className="ml-1 inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+          title="Refresh briefing"
         >
           <RefreshCw className={cn("size-3", isRefreshing && "animate-spin text-[var(--accent)]")} />
         </button>
@@ -63,16 +63,24 @@ export function LiveIndicator({
 
 export function TopicHero({
   title,
-  icon,
   slug = "russia-ukraine-war",
-  category = "Topic intelligence",
+  category = "Topic briefing",
   description,
+  imageSrc = "/news-visuals/topic-dawn-city.png",
+  updatedAt = "14 minutes ago",
+  dataWindow = "last 24 hours",
+  briefingStatus = "generated",
+  onRefresh,
 }: {
   title: string;
-  icon: string;
   slug?: string;
   category?: string;
   description?: string;
+  imageSrc?: string;
+  updatedAt?: string;
+  dataWindow?: string;
+  briefingStatus?: "generated" | "pending";
+  onRefresh?: () => void;
 }) {
   const { isFollowing, toggleFollow } = useUserStore();
   const following = isFollowing(slug);
@@ -87,85 +95,105 @@ export function TopicHero({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-gradient-to-b from-white/[0.05] via-white/[0.02] to-transparent p-6 sm:p-10 shadow-2xl">
-      {/* Background Aurora Blobs */}
-      <div
-        className="aurora-blob -top-24 right-0 size-72"
-        style={{ background: "var(--accent)" }}
-      />
-      <div
-        className="aurora-blob -bottom-32 left-10 size-64"
-        style={{ background: "var(--right-color)", animationDelay: "-9s" }}
-      />
-
+    <div className="relative overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card)] shadow-[var(--shadow)]">
       <motion.div
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 120, damping: 20 }}
-        className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        className="grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]"
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent)]">
-              {category}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-              <Sparkles className="size-2.5" /> Live Evolving Model
-            </span>
+        <div className="flex min-w-0 flex-col justify-between p-6 sm:p-8 lg:p-10">
+          <div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="border-l-2 border-[var(--accent)] pl-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-deep)]">
+                {category}
+              </span>
+              <span className={cn(
+                "inline-flex items-center gap-1 text-[10px] font-medium",
+                briefingStatus === "pending" ? "text-[var(--warning)]" : "text-[var(--success)]",
+              )}>
+                <span className={cn(
+                  "size-1.5 rounded-full",
+                  briefingStatus === "pending" ? "bg-[var(--warning)]" : "bg-[var(--success)]",
+                )} />
+                {briefingStatus === "pending" ? "Briefing pending" : "Live briefing"}
+              </span>
+            </div>
+
+            <h1 className="mt-3 max-w-xl text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
+              <span className="text-gradient">{title}</span>
+            </h1>
+
+            {description && (
+              <p className="mt-4 max-w-xl text-sm leading-relaxed text-[var(--muted)]">
+                {description}
+              </p>
+            )}
+
+            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+              <LiveIndicator updatedAt={updatedAt} onRefresh={onRefresh} />
+              <span className="hidden h-4 w-px bg-[var(--card-border)] sm:block" aria-hidden />
+              <span className="text-[var(--muted)]">
+                Data window: <span className="font-medium text-[var(--foreground)]">{dataWindow}</span>
+              </span>
+            </div>
           </div>
 
-          <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-4xl">
-            <span aria-hidden className="mr-3">{icon}</span>
-            <span className="text-gradient">{title}</span>
-          </h1>
+          <div className="mt-7 flex flex-wrap items-center gap-2.5">
+            <Button
+              variant={following ? "secondary" : "default"}
+              size="sm"
+              onClick={() => toggleFollow(slug)}
+              className="h-9 gap-1.5 px-4 font-medium transition-all"
+            >
+              {following ? (
+                <>
+                  <Check className="size-4 text-[var(--success)]" />
+                  <span>Following</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="size-4" />
+                  <span>Follow topic</span>
+                </>
+              )}
+            </Button>
 
-          {description && (
-            <p className="mt-2 text-xs sm:text-sm text-[var(--muted)] max-w-2xl leading-relaxed">
-              {description}
-            </p>
-          )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleShare}
+              className="h-9 gap-1.5 px-3 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+              title="Share topic link"
+            >
+              {copied ? (
+                <>
+                  <Check className="size-3.5 text-[var(--success)]" />
+                  <span className="text-[var(--success)]">Link copied</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="size-3.5" />
+                  <span>Share</span>
+                </>
+              )}
+            </Button>
+          </div>
         </div>
 
-        {/* Action Controls: Follow / Unfollow & Share */}
-        <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
-          <Button
-            variant={following ? "secondary" : "default"}
-            size="sm"
-            onClick={() => toggleFollow(slug)}
-            className="h-9 gap-1.5 px-4 font-medium transition-all"
-          >
-            {following ? (
-              <>
-                <Check className="size-4 text-emerald-400" />
-                <span>Following</span>
-              </>
-            ) : (
-              <>
-                <Plus className="size-4" />
-                <span>Follow Topic</span>
-              </>
-            )}
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleShare}
-            className="h-9 gap-1.5 px-3 text-xs text-[var(--muted)] hover:text-white"
-            title="Share topic link"
-          >
-            {copied ? (
-              <>
-                <Check className="size-3.5 text-emerald-400" />
-                <span className="text-emerald-400">Link Copied</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="size-3.5" />
-                <span className="hidden sm:inline">Share</span>
-              </>
-            )}
-          </Button>
+        <div className="relative min-h-[220px] overflow-hidden border-t border-[var(--card-border)] bg-[#dfe7e7] lg:min-h-[300px] lg:border-l lg:border-t-0">
+          <Image
+            src={imageSrc}
+            alt="Atmospheric dawn cityscape used as editorial context for this briefing"
+            fill
+            priority
+            sizes="(max-width: 1023px) 100vw, 55vw"
+            className="object-cover"
+          />
+          <div className="absolute inset-0 bg-slate-950/10" aria-hidden />
+          <span className="absolute bottom-4 left-4 rounded-full border border-white/30 bg-slate-950/35 px-3 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-white backdrop-blur-sm">
+            Editorial context
+          </span>
         </div>
       </motion.div>
     </div>

@@ -3,7 +3,14 @@
 import * as React from "react";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronRight } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ChevronRight,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import type { Delta } from "@news/core";
 import type { RichDelta, MockArticle } from "@/lib/mock-data";
 import { DeltaDetailModal } from "./delta-detail-modal";
@@ -11,12 +18,12 @@ import { cn } from "@/lib/utils";
 
 const STYLE: Record<
   Delta["direction"],
-  { symbol: string; label: string; className: string }
+  { Icon: LucideIcon; label: string; className: string }
 > = {
-  up: { symbol: "↑", label: "Increased", className: "text-emerald-400 bg-emerald-400/10 border-emerald-400/20" },
-  down: { symbol: "↓", label: "Decreased", className: "text-rose-400 bg-rose-400/10 border-rose-400/20" },
-  flat: { symbol: "→", label: "Unchanged", className: "text-[var(--muted)] bg-white/5 border-white/10" },
-  new: { symbol: "NEW", label: "New Factor", className: "text-amber-300 bg-amber-300/10 border-amber-300/20" },
+  up: { Icon: ArrowUp, label: "Increased", className: "text-[var(--success)] bg-[#edf5ee] border-[#cfe3d4]" },
+  down: { Icon: ArrowDown, label: "Decreased", className: "text-[var(--danger)] bg-[#fbefed] border-[#efd0cc]" },
+  flat: { Icon: ArrowRight, label: "Unchanged", className: "text-[var(--muted)] bg-[var(--background)] border-[var(--card-border)]" },
+  new: { Icon: Sparkles, label: "New Factor", className: "text-[var(--warning)] bg-[#fbf3e6] border-[#ead9bf]" },
 };
 
 export function DeltasList({
@@ -54,8 +61,8 @@ export function DeltasList({
           className={cn(
             "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
             filterDirection === "all"
-              ? "bg-white/15 text-white shadow-sm"
-              : "text-[var(--muted)] hover:bg-white/5 hover:text-white",
+              ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm"
+              : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
           )}
         >
           All ({countByDir.all})
@@ -67,11 +74,11 @@ export function DeltasList({
             className={cn(
               "rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "up"
-                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                : "text-[var(--muted)] hover:bg-white/5 hover:text-emerald-300",
+                ? "bg-[#edf5ee] text-[var(--success)] border border-[#cfe3d4]"
+                : "text-[var(--muted)] hover:bg-[#edf5ee] hover:text-[var(--success)]",
             )}
           >
-            ↑ Increased ({countByDir.up})
+            <ArrowUp className="size-3.5" aria-hidden /> Increased ({countByDir.up})
           </button>
         )}
         {countByDir.down > 0 && (
@@ -81,11 +88,11 @@ export function DeltasList({
             className={cn(
               "rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "down"
-                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                : "text-[var(--muted)] hover:bg-white/5 hover:text-rose-300",
+                ? "bg-[#fbefed] text-[var(--danger)] border border-[#efd0cc]"
+                : "text-[var(--muted)] hover:bg-[#fbefed] hover:text-[var(--danger)]",
             )}
           >
-            ↓ Decreased ({countByDir.down})
+            <ArrowDown className="size-3.5" aria-hidden /> Decreased ({countByDir.down})
           </button>
         )}
         {countByDir.flat > 0 && (
@@ -95,11 +102,11 @@ export function DeltasList({
             className={cn(
               "rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "flat"
-                ? "bg-white/15 text-white"
-                : "text-[var(--muted)] hover:bg-white/5 hover:text-white",
+                ? "bg-[var(--card)] text-[var(--foreground)]"
+                : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
             )}
           >
-            → Unchanged ({countByDir.flat})
+            <ArrowRight className="size-3.5" aria-hidden /> Unchanged ({countByDir.flat})
           </button>
         )}
         {countByDir.new > 0 && (
@@ -109,11 +116,11 @@ export function DeltasList({
             className={cn(
               "rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "new"
-                ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                : "text-[var(--muted)] hover:bg-white/5 hover:text-amber-300",
+                ? "bg-[#fbf3e6] text-[var(--warning)] border border-[#ead9bf]"
+                : "text-[var(--muted)] hover:bg-[#fbf3e6] hover:text-[var(--warning)]",
             )}
           >
-            NEW ({countByDir.new})
+            <Sparkles className="size-3.5" aria-hidden /> New ({countByDir.new})
           </button>
         )}
       </div>
@@ -147,14 +154,11 @@ export function DeltasList({
                       : {
                           ...delta,
                           id: `delta-${i}`,
-                          category: "Development" as const,
-                          impact: "Moderate" as const,
-                          details: delta.statement,
                           sourceArticleIds: delta.sourceArticleIds || [],
                         };
                     setSelectedDelta(d);
                   }}
-                  className="group flex w-full items-start justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3 text-left transition-all hover:border-[var(--accent)]/40 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                   className="group flex w-full items-start justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3 text-left transition-all hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <span
@@ -164,15 +168,16 @@ export function DeltasList({
                       )}
                       aria-label={`Change direction: ${delta.direction}`}
                     >
-                      {style.symbol}
+                      <style.Icon className="size-3.5" aria-hidden />
+                      <span className="sr-only">{style.label}</span>
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium leading-snug text-[var(--foreground)] group-hover:text-white">
+                       <p className="text-sm font-medium leading-snug text-[var(--foreground)]">
                         {delta.statement}
                       </p>
                       {richDelta.category && (
                         <div className="mt-1.5 flex items-center gap-2">
-                          <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                           <span className="rounded bg-[var(--background)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
                             {richDelta.category}
                           </span>
                           {delta.sourceArticleIds && delta.sourceArticleIds.length > 0 && (

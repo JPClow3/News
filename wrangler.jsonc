@@ -1,0 +1,59 @@
+// Root-level Wrangler configuration for Cloudflare Pages/Workers build
+// pipelines that auto-run `wrangler deploy` from the repository root.
+//
+// The real per-app config lives at `apps/web/wrangler.jsonc`. We re-declare
+// the bindings here with paths adjusted to the monorepo layout so that
+// `wrangler deploy` invoked from the repo root (e.g. by Cloudflare Pages
+// framework detection) can locate the OpenNext worker bundle produced at
+// `apps/web/.open-next/`. To keep the two configs in sync, edit
+// `apps/web/wrangler.jsonc` first then mirror any binding changes here.
+//
+// If you need to run wrangler locally, prefer
+// `pnpm --filter @news/web wrangler ...` from the repo root, or run
+// `wrangler` from `apps/web/` — that uses the canonical config and is
+// the source of truth.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "news",
+  "main": "./apps/web/src/cf-worker.ts",
+  "compatibility_date": "2026-08-27",
+  "compatibility_flags": ["nodejs_compat_v2"],
+  "assets": {
+    "directory": "./apps/web/.open-next/assets",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "DO_QUEUE_HANDLER", "class_name": "DOQueueHandler" },
+      { "name": "DO_SHARDED_TAG_CACHE", "class_name": "DOShardedTagCache" },
+      { "name": "BUCKET_CACHE_PURGE", "class_name": "BucketCachePurge" }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache", "BucketCachePurge"]
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/10 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "r2_buckets": [
+    {
+      "binding": "SNAPSHOT_BUCKET",
+      "bucket_name": "news-snapshots",
+      "preview_bucket_name": "news-snapshots-preview"
+    }
+  ],
+  "vars": {
+    "NEXT_PUBLIC_APP_URL": "https://news.joaopaulo-grv4.workers.dev",
+    "SENTRY_ENVIRONMENT": "production",
+    "LOG_LEVEL": "info"
+  }
+}

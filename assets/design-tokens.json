@@ -1,0 +1,38 @@
+{
+  "brand": {
+    "name": "Signal Ledger",
+    "shortName": "Ledger",
+    "descriptor": "A living record of what changed.",
+    "tagline": "Follow the story. See the change. Keep the record."
+  },
+  "color": {
+    "paper": "#F6F4EF",
+    "brightPaper": "#FFFDF9",
+    "inkNavy": "#22344A",
+    "quietInk": "#6E7784",
+    "ledgerLine": "#E2DDD4",
+    "signalBlue": "#318CAF",
+    "deepSignal": "#176B8D",
+    "signalWash": "#E5F2F5",
+    "coralMarker": "#D47C6D",
+    "coralWash": "#F6E5E0",
+    "sageCheck": "#4F8967",
+    "sageWash": "#E6F0E8",
+    "ledgerAmber": "#BD853D",
+    "amberWash": "#FBF3E6"
+  },
+  "typography": {
+    "display": "Georgia, Times New Roman, serif",
+    "interface": "ui-sans-serif, system-ui, sans-serif",
+    "detail": "ui-monospace, SFMono-Regular, Menlo, monospace"
+  },
+  "radius": {
+    "sm": "0.5rem",
+    "md": "0.75rem",
+    "lg": "1rem",
+    "xl": "1.5rem"
+  },
+  "shadow": {
+    "card": "0 16px 36px rgba(56, 66, 72, 0.09)"
+  }
+}

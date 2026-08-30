@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { createDefaultFetcher, type HttpFetch } from "./index";
+
+describe("createDefaultFetcher", () => {
+  it("returns 304 metadata and sends persisted validators", async () => {
+    let receivedHeaders: Headers | undefined;
+    const impl: HttpFetch = async (_url, init) => {
+      receivedHeaders = new Headers(init?.headers);
+      return new Response(null, {
+        status: 304,
+        headers: { etag: '"feed-v2"', "last-modified": "Sat, 29 Aug 2026 15:00:00 GMT" },
+      });
+    };
+
+    const result = await createDefaultFetcher(impl).fetchFeed!("https://example.test/feed.xml", {
+      etag: '"feed-v1"',
+      lastModified: "Sat, 29 Aug 2026 14:00:00 GMT",
+    });
+
+    expect(result).toEqual({
+      status: 304,
+      body: null,
+      etag: '"feed-v2"',
+      lastModified: "Sat, 29 Aug 2026 15:00:00 GMT",
+    });
+    expect(receivedHeaders?.get("if-none-match")).toBe('"feed-v1"');
+    expect(receivedHeaders?.get("if-modified-since")).toBe("Sat, 29 Aug 2026 14:00:00 GMT");
+  });
+
+  it("retries transient HTTP failures", async () => {
+    let calls = 0;
+    const impl: HttpFetch = async () => {
+      calls += 1;
+      return calls === 1 ? new Response("busy", { status: 503 }) : new Response("feed", { status: 200 });
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { timeoutMs: 100, maxAttempts: 2 }).fetchText("https://example.test/feed.xml"),
+    ).resolves.toBe("feed");
+    expect(calls).toBe(2);
+  });
+
+  it("does not retry permanent HTTP failures", async () => {
+    let calls = 0;
+    const impl: HttpFetch = async () => {
+      calls += 1;
+      return new Response("missing", { status: 404 });
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { timeoutMs: 100, maxAttempts: 2 }).fetchText("https://example.test/feed.xml"),
+    ).rejects.toThrow("fetch 404");
+    expect(calls).toBe(1);
+  });
+});

@@ -2,18 +2,23 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowUpRight, ShieldCheck, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { RichDelta, MockArticle } from "@/lib/mock-data";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { relativeTime } from "@/lib/utils";
 
 const DIRECTION_BADGE = {
-  up: { symbol: "↑", label: "Increased", className: "bg-emerald-400/10 text-emerald-400 border-emerald-400/20" },
-  down: { symbol: "↓", label: "Decreased", className: "bg-rose-400/10 text-rose-400 border-rose-400/20" },
-  flat: { symbol: "→", label: "Unchanged", className: "bg-white/5 text-[var(--muted)] border-white/10" },
-  new: { symbol: "NEW", label: "New Factor", className: "bg-amber-300/10 text-amber-300 border-amber-300/20" },
+  up: { Icon: ArrowUp, label: "Increased", className: "bg-[#edf5ee] text-[var(--success)] border-[#cfe3d4]" },
+  down: { Icon: ArrowDown, label: "Decreased", className: "bg-[#fbefed] text-[var(--danger)] border-[#efd0cc]" },
+  flat: { Icon: ArrowRight, label: "Unchanged", className: "bg-[var(--background)] text-[var(--muted)] border-[var(--card-border)]" },
+  new: { Icon: Sparkles, label: "New Factor", className: "bg-[#fbf3e6] text-[var(--warning)] border-[#ead9bf]" },
 };
+
+export function getSupportingArticles(delta: RichDelta, articles: MockArticle[]): MockArticle[] {
+  const sourceIds = new Set(delta.sourceArticleIds ?? []);
+  return articles.filter((article) => sourceIds.has(article.id));
+}
 
 export function DeltaDetailModal({
   delta,
@@ -31,9 +36,7 @@ export function DeltaDetailModal({
   if (!delta) return null;
 
   const badgeStyle = DIRECTION_BADGE[delta.direction];
-  const supportingArticles = articles.filter(
-    (a) => delta.sourceArticleIds?.includes(a.id) || a.topicSlug === "russia-ukraine-war",
-  );
+  const supportingArticles = getSupportingArticles(delta, articles);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -46,7 +49,7 @@ export function DeltaDetailModal({
                 <span
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold ${badgeStyle.className}`}
                 >
-                  <span>{badgeStyle.symbol}</span>
+                  <badgeStyle.Icon className="size-3.5" aria-hidden />
                   <span>{badgeStyle.label}</span>
                 </span>
                 <Badge variant="outline">{delta.category || "Development"}</Badge>
@@ -62,7 +65,7 @@ export function DeltaDetailModal({
             </div>
             <Dialog.Close asChild>
               <button
-                className="rounded-md p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                className="rounded-md p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 aria-label="Close"
               >
                 <X className="size-4" />
@@ -72,7 +75,7 @@ export function DeltaDetailModal({
 
           <div className="mt-5 space-y-4">
             {delta.details && (
-              <div className="rounded-xl border border-[var(--card-border)] bg-white/[0.02] p-4 text-sm leading-relaxed text-[var(--foreground)]/90">
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-4 text-sm leading-relaxed text-[var(--foreground)]/90">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
                   Analysis & Context
                 </h4>
@@ -89,14 +92,14 @@ export function DeltaDetailModal({
                   supportingArticles.map((article) => (
                     <div
                       key={article.id}
-                      className="group flex flex-col justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-white/[0.01] p-3.5 transition-colors hover:border-[var(--accent)]/40 hover:bg-white/[0.03]"
+                      className="group flex flex-col justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5 transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)]/45"
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-[var(--accent)]">
                           {article.outletName}
                         </span>
                         <span className="text-[var(--muted)] tabular-nums">
-                          {relativeTime(article.publishedAt)}
+                          <span suppressHydrationWarning>{relativeTime(article.publishedAt)}</span>
                         </span>
                       </div>
                       <p className="text-sm font-medium leading-snug text-[var(--foreground)]">
@@ -107,10 +110,10 @@ export function DeltaDetailModal({
                           {article.snippet}
                         </p>
                       )}
-                      <div className="mt-1 flex items-center justify-between pt-1 border-t border-white/5">
+                      <div className="mt-1 flex items-center justify-between border-t border-[var(--card-border)] pt-1">
                         <div className="flex items-center gap-2">
                           {article.analysis ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--success)]">
                               <ShieldCheck className="size-3" />
                               Bias Analyzed ({article.analysis.qualityChecklist.grade} quality)
                             </span>
@@ -128,12 +131,23 @@ export function DeltaDetailModal({
                               onOpenChange(false);
                               onSelectArticle(article);
                             }}
-                            className="h-6 gap-1 px-2 text-xs text-[var(--accent)] hover:text-white"
+                            className="h-6 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:text-[var(--foreground)]"
                           >
                             <span>Inspect Analysis</span>
                             <ArrowUpRight className="size-3" />
                           </Button>
                         )}
+                        <a
+                          href={article.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          onClick={(event) => event.stopPropagation()}
+                          className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                          aria-label={`Read original article: ${article.title}`}
+                          title="Read original article"
+                        >
+                          <ArrowUpRight className="size-3.5" aria-hidden />
+                        </a>
                       </div>
                     </div>
                   ))

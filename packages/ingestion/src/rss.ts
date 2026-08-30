@@ -16,6 +16,10 @@ const parser = new XMLParser({
   trimValues: true,
   parseTagValue: false,
   parseAttributeValue: false,
+  // Social RSS feeds can contain large HTML fragments with hundreds of
+  // entities. We only need their text/link metadata here; leave entities
+  // encoded so a noisy post cannot trip the parser's expansion guard.
+  processEntities: false,
   // Atom <link> elements can repeat; RSS <link> is a single string child.
   isArray: (name, jpath) =>
     name === "item" || name === "entry" || (name === "link" && jpath.startsWith("feed.")),
@@ -23,7 +27,7 @@ const parser = new XMLParser({
 
 function pickText(node: unknown): string | null {
   if (node == null) return null;
-  if (typeof node === "string") return node.trim() || null;
+  if (typeof node === "string") return decodeXmlEntities(node.trim()) || null;
   if (typeof node === "number") return String(node);
   if (Array.isArray(node)) {
     for (const entry of node) {
@@ -34,10 +38,33 @@ function pickText(node: unknown): string | null {
   }
   if (typeof node === "object" && "#text" in node) {
     const text = (node as { "#text": unknown })["#text"];
-    if (typeof text === "string") return text.trim() || null;
+    if (typeof text === "string") return decodeXmlEntities(text.trim()) || null;
     if (typeof text === "number") return String(text);
   }
   return null;
+}
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&(apos|#39);/g, "'")
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)));
+}
+
+function plainText(value: string | null): string | null {
+  if (!value) return null;
+  const text = value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return text || null;
+}
+
+function fallbackTitle(value: string | null): string | null {
+  const text = plainText(value);
+  if (!text) return null;
+  return text.length > 160 ? `${text.slice(0, 157).trimEnd()}…` : text;
 }
 
 function pickLink(node: unknown): string | null {
@@ -64,7 +91,8 @@ function parseDate(value: string | null | undefined): Date | null {
 
 function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
   const url = pickLink(raw.link);
-  const title = pickText(raw.title);
+  const description = pickText(raw.summary as unknown) ?? pickText(raw.content as unknown);
+  const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
   const publishedAt =
@@ -82,13 +110,14 @@ function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
     title,
     author,
     publishedAt,
-    excerpt: pickText(raw.summary as unknown),
+    excerpt: description,
   };
 }
 
 function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
   const url = pickText(raw.link as unknown) ?? pickLink(raw.link);
-  const title = pickText(raw.title);
+  const description = pickText(raw.description as unknown);
+  const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
   const publishedAt =
@@ -107,7 +136,7 @@ function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
     title,
     author,
     publishedAt,
-    excerpt: pickText(raw.description as unknown),
+    excerpt: description,
   };
 }
 

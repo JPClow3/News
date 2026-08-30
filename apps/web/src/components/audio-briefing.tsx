@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Play, Pause, FileText, Sparkles } from "lucide-react";
+import { Play, Pause, FileText, Headphones, X } from "lucide-react";
 import { Button } from "./ui/button";
 import * as Dialog from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
@@ -11,16 +11,22 @@ export function AudioBriefingPlayer({
   durationSeconds = 60,
   transcript,
   topicName,
+  autoPlay = false,
 }: {
   durationSeconds?: number;
   transcript: string;
   topicName: string;
+  autoPlay?: boolean;
 }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.25 | 1.5>(1);
   const [showTranscript, setShowTranscript] = useState(false);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    if (autoPlay) setIsPlaying(true);
+  }, [autoPlay]);
 
   useEffect(() => {
     if (isPlaying) {
@@ -60,27 +66,27 @@ export function AudioBriefingPlayer({
   };
 
   return (
-    <div className="rounded-2xl border border-[var(--card-border)] bg-gradient-to-r from-white/[0.04] via-white/[0.02] to-transparent p-4 sm:p-5">
+    <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? "Pause 60s Situation Briefing" : "Play 60s Situation Briefing"}
-            className="flex size-11 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-lg shadow-[var(--accent)]/25 transition-transform hover:scale-105 active:scale-95"
+            className="flex size-11 items-center justify-center rounded-full bg-[var(--accent-deep)] text-white shadow-sm transition-transform hover:scale-105 active:scale-95"
           >
             {isPlaying ? <Pause className="size-5" /> : <Play className="ml-0.5 size-5" />}
           </button>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
-                Audio Intelligence
+                Audio briefing
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                <Sparkles className="size-2.5" /> 60s AI Briefing
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#edf5ee] px-2 py-0.5 text-[10px] font-medium text-[var(--success)]">
+                <Headphones className="size-2.5" /> 60-second briefing
               </span>
             </div>
-            <p className="text-sm font-medium text-[var(--foreground)]">
+            <p className="truncate text-sm font-medium text-[var(--foreground)]">
               Listen to today&apos;s executive summary
             </p>
           </div>
@@ -106,7 +112,7 @@ export function AudioBriefingPlayer({
             />
             <span
               className={cn(
-                "w-1 rounded-full bg-purple-400 transition-all",
+                "w-1 rounded-full bg-[var(--accent-deep)] transition-all",
                 isPlaying ? "animate-wave-3" : "h-3 opacity-40",
               )}
             />
@@ -129,7 +135,8 @@ export function AudioBriefingPlayer({
               variant="outline"
               size="sm"
               onClick={cycleSpeed}
-              className="h-7 px-2 text-xs font-mono text-[var(--muted)] hover:text-white"
+              className="h-9 min-w-10 px-2 font-mono text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+              aria-label="Change playback speed"
               title="Change playback speed"
             >
               {playbackRate}x
@@ -138,7 +145,8 @@ export function AudioBriefingPlayer({
               variant="ghost"
               size="sm"
               onClick={() => setShowTranscript(true)}
-              className="h-7 gap-1 px-2 text-xs text-[var(--muted)] hover:text-white"
+              className="min-h-9 min-w-9 gap-1 px-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+              aria-label="Open audio briefing transcript"
             >
               <FileText className="size-3.5" />
               <span className="hidden sm:inline">Transcript</span>
@@ -153,7 +161,7 @@ export function AudioBriefingPlayer({
           {formatTime(currentTime)}
         </span>
         <div
-          className="relative h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-white/10"
+          className="relative h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-[var(--background)]"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const clickPos = (e.clientX - rect.left) / rect.width;
@@ -161,7 +169,7 @@ export function AudioBriefingPlayer({
           }}
         >
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-purple-400 transition-all duration-150"
+            className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -185,12 +193,16 @@ export function AudioBriefingPlayer({
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
-                <button className="rounded-md p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white">
-                  ✕
+                <button
+                  type="button"
+                  aria-label="Close transcript"
+                  className="inline-flex size-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                >
+                  <X className="size-4" aria-hidden />
                 </button>
               </Dialog.Close>
             </div>
-            <div className="mt-4 rounded-xl border border-[var(--card-border)] bg-white/[0.02] p-4 text-sm leading-relaxed text-[var(--foreground)]/90">
+            <div className="mt-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-4 text-sm leading-relaxed text-[var(--foreground)]/90">
               {transcript}
             </div>
             <div className="mt-4 flex justify-end">

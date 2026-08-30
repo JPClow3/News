@@ -1,29 +1,46 @@
 @import "tailwindcss";
 
 :root {
-  --background: #08090c;
-  --foreground: #e8eaf0;
-  --card: #0f1116;
-  --card-border: #1f232d;
-  --muted: #8a91a3;
-  --accent: #5b7cfa;
-  --accent-soft: rgba(91, 124, 250, 0.12);
-  --left-color: #4d82f5;
-  --center-color: #8b93a8;
-  --right-color: #f0655a;
-  --success: #34d399;
-  --warning: #fbbf24;
-  --danger: #fb7185;
+  --brand-paper: #f6f4ef;
+  --brand-bright-paper: #fffdf9;
+  --brand-ink-navy: #22344a;
+  --brand-quiet-ink: #6e7784;
+  --brand-ledger-line: #e2ddd4;
+  --brand-signal-blue: #318caf;
+  --brand-deep-signal: #176b8d;
+  --brand-coral-marker: #d47c6d;
+  --brand-sage-check: #4f8967;
+  --background: #f6f4ef;
+  --foreground: #22344a;
+  --card: #fffdf9;
+  --card-border: #e2ddd4;
+  --muted: #6e7784;
+  --accent: #318caf;
+  --accent-deep: #176b8d;
+  --accent-soft: #e5f2f5;
+  --left-color: #5b8db3;
+  --center-color: #91877c;
+  --right-color: #d47c6d;
+  --success: #4f8967;
+  --warning: #bd853d;
+  --danger: #c96e68;
+  --shadow: 0 16px 36px rgba(56, 66, 72, 0.09);
+}
+
+@theme inline {
+  --font-serif: Georgia, "Times New Roman", serif;
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
   background:
-    radial-gradient(1200px 600px at 85% -10%, rgba(91, 124, 250, 0.08), transparent 60%),
-    radial-gradient(900px 500px at -10% 20%, rgba(240, 101, 90, 0.05), transparent 55%),
+    radial-gradient(900px 500px at 94% -10%, rgba(91, 165, 187, 0.15), transparent 62%),
+    radial-gradient(760px 460px at -10% 16%, rgba(226, 163, 126, 0.12), transparent 58%),
+    linear-gradient(120deg, rgba(255, 255, 255, 0.72), transparent 45%),
     var(--background);
   color: var(--foreground);
   font-family:
@@ -33,24 +50,38 @@ body {
     "Segoe UI",
     Roboto,
     sans-serif;
+  font-family: var(--font-sans);
   font-feature-settings: "cv02", "cv03", "cv04", "ss01";
 }
 
-::selection {
-  background: rgba(91, 124, 250, 0.35);
+body::before {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  content: "";
+  background-image: radial-gradient(rgba(34, 52, 74, 0.08) 0.7px, transparent 0.7px);
+  background-size: 24px 24px;
+  mask-image: linear-gradient(to bottom, black, transparent 72%);
+  opacity: 0.28;
 }
 
-/* Thin dark scrollbar */
+::selection {
+  background: #c9e7ed;
+  color: var(--foreground);
+}
+
+/* Quiet, paper-toned scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2a2f3a transparent;
+  scrollbar-color: #c5cbd0 transparent;
 }
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #2a2f3a;
+  background: #c5cbd0;
   border-radius: 9999px;
 }
 *::-webkit-scrollbar-track {
@@ -60,14 +91,40 @@ body {
 /* ── Utility classes ─────────────────────────────────────────── */
 
 .text-gradient {
-  background: linear-gradient(120deg, #e8eaf0 30%, #8ea4ff 70%, #b48eff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--foreground);
+  font-family: var(--font-serif);
+  letter-spacing: -0.035em;
+}
+
+.ledger-rule {
+  position: relative;
+}
+
+.ledger-rule::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1.5rem;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+  transform: translateY(-50%);
+}
+
+.ledger-rule::after {
+  position: absolute;
+  top: 50%;
+  left: 1.6rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 9999px;
+  background: var(--right-color);
+  content: "";
+  transform: translateY(-50%);
 }
 
 .glass {
-  background: rgba(15, 17, 22, 0.72);
+  background: rgba(255, 253, 249, 0.88);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--card-border);
 }
@@ -80,23 +137,14 @@ body {
 }
 .card-hover:hover {
   transform: translateY(-2px);
-  background-color: rgba(255, 255, 255, 0.04);
-  border-color: #2c3242;
+  background-color: #ffffff;
+  border-color: #b8d7df;
+  box-shadow: var(--shadow);
 }
 
-/* Animated gradient shine for key labels */
+/* Keep emphasis typographic, not glossy. */
 .shiny-text {
-  background: linear-gradient(
-    110deg,
-    var(--muted) 35%,
-    #ffffff 50%,
-    var(--muted) 65%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shiny-slide 3.2s ease-in-out infinite;
+  color: var(--muted);
 }
 @keyframes shiny-slide {
   0% {
@@ -112,9 +160,9 @@ body {
 .aurora-blob {
   position: absolute;
   border-radius: 9999px;
-  filter: blur(90px);
-  opacity: 0.35;
-  animation: aurora-drift 18s ease-in-out infinite alternate;
+  filter: blur(70px);
+  opacity: 0.14;
+  animation: none;
   pointer-events: none;
 }
 @keyframes aurora-drift {
@@ -175,4 +223,3 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
-

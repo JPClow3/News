@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Scale,
   Search,
@@ -21,12 +20,169 @@ const CATEGORIES = [
   "Digital Native",
 ] as const;
 
+const SHORT_OUTLET_NAMES: Record<string, string> = {
+  "Associated Press": "AP",
+  "Financial Times": "FT",
+  "The New York Times": "NYT",
+  "The Guardian": "Guardian",
+  "The Washington Post": "Post",
+  "The Wall Street Journal": "WSJ",
+  "Al Jazeera English": "Al Jazeera",
+  "The Economist": "Economist",
+  "National Review": "Nat Review",
+};
+
 export function OutletsDirectory() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All Outlets");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOutlet, setSelectedOutlet] = useState<OutletProfile | null>(null);
+  const spectrumRef = useRef<HTMLDivElement>(null);
+  const pinRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [pinOffsets, setPinOffsets] = useState<Record<string, { x: number; y: number }>>({});
+  const [databaseOutlets, setDatabaseOutlets] = useState<Array<{ id: string; name: string; domain: string; baselineLean: number | null }>>([]);
 
-  const filteredOutlets = OUTLETS_DIRECTORY.filter((o) => {
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/catalog")
+      .then((response) => response.ok ? response.json() as Promise<{ outlets?: Array<{ id: string; name: string; domain: string; baselineLean: number | null }> }> : null)
+      .then((payload: { outlets?: Array<{ id: string; name: string; domain: string; baselineLean: number | null }> } | null) => {
+        if (!cancelled) setDatabaseOutlets(payload?.outlets ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const outlets = useMemo(() => {
+    const merged = new Map<string, OutletProfile>(OUTLETS_DIRECTORY.map((outlet) => [outlet.domain, outlet]));
+    for (const outlet of databaseOutlets) {
+      const known = merged.get(outlet.domain);
+      merged.set(outlet.domain, known
+        ? {
+            ...known,
+            id: outlet.id,
+            name: outlet.name,
+            domain: outlet.domain,
+            baselineLean: outlet.baselineLean,
+            calibrationStatus: outlet.baselineLean === null ? "not-calibrated" : "calibrated",
+          }
+        : {
+            id: outlet.id,
+            name: outlet.name,
+            domain: outlet.domain,
+            category: "Digital Native" as const,
+            baselineLean: outlet.baselineLean,
+            reliabilityScore: null,
+            country: "Not available",
+            ownership: "Not available",
+            description: "Live outlet record. Editorial calibration has not been recorded yet.",
+            calibrationStatus: outlet.baselineLean === null ? "not-calibrated" : "calibrated",
+          });
+    }
+    return [...merged.values()];
+  }, [databaseOutlets]);
+
+  useLayoutEffect(() => {
+    const spectrum = spectrumRef.current;
+    if (!spectrum) return;
+
+    const layoutPins = () => {
+      const spectrumRect = spectrum.getBoundingClientRect();
+      const measurements = outlets.map((outlet) => {
+        const button = pinRefs.current[outlet.id];
+        const lean = outlet.baselineLean ?? 0;
+        const posX = ((lean + 100) / 200) * 88 + 6;
+        const reliability = outlet.reliabilityScore ?? 60;
+        const posY = 100 - ((reliability - 60) / 40) * 75 - 12;
+        return {
+          id: outlet.id,
+          button,
+          baseX: spectrumRect.left + (spectrumRect.width * posX) / 100,
+          baseY: spectrumRect.top + (spectrumRect.height * posY) / 100,
+          width: button?.offsetWidth ?? 0,
+          height: button?.offsetHeight ?? 0,
+        };
+      });
+
+      const nextOffsets = Object.fromEntries(
+        measurements.map(({ id }) => [id, { x: 0, y: 0 }]),
+      ) as Record<string, { x: number; y: number }>;
+
+      const boundedOffset = (
+        measurement: (typeof measurements)[number],
+        candidate: { x: number; y: number },
+      ) => {
+        const minOffsetX = spectrumRect.left + 4 + measurement.width / 2 - measurement.baseX;
+        const maxOffsetX = spectrumRect.right - 4 - measurement.width / 2 - measurement.baseX;
+        const minOffsetY = spectrumRect.top + 4 + measurement.height / 2 - measurement.baseY;
+        const maxOffsetY = spectrumRect.bottom - 4 - measurement.height / 2 - measurement.baseY;
+
+        return {
+          x: Math.max(minOffsetX, Math.min(candidate.x, maxOffsetX)),
+          y: Math.max(minOffsetY, Math.min(candidate.y, maxOffsetY)),
+        };
+      };
+
+      const rectFor = (
+        measurement: (typeof measurements)[number],
+        candidate: { x: number; y: number },
+      ) => {
+        const offset = boundedOffset(measurement, candidate);
+
+        const left = measurement.baseX + offset.x - measurement.width / 2;
+        const top = measurement.baseY + offset.y - measurement.height / 2;
+        return {
+          left,
+          right: left + measurement.width,
+          top,
+          bottom: top + measurement.height,
+        };
+      };
+
+      const xSlots = [0, -36, 36, -72, 72, -108, 108];
+      const ySlots = [0, -28, 28, -56, 56, -84, 84];
+      const candidates = ySlots.flatMap((y) => xSlots.map((x) => ({ x, y })));
+      const placed: Array<ReturnType<typeof rectFor>> = [];
+
+      // Preserve each pin's data coordinate as the first choice, then choose
+      // the closest open slot for labels that would collide with earlier pins.
+      for (const measurement of [...measurements].sort(
+        (a, b) => a.baseY - b.baseY || a.baseX - b.baseX,
+      )) {
+        let bestCandidate = candidates[0];
+        let bestScore = Number.POSITIVE_INFINITY;
+
+        for (const candidate of candidates) {
+          const rect = rectFor(measurement, candidate);
+          const overlapScore = placed.reduce((score, other) => {
+            const overlapX = Math.max(0, Math.min(rect.right, other.right) - Math.max(rect.left, other.left));
+            const overlapY = Math.max(0, Math.min(rect.bottom, other.bottom) - Math.max(rect.top, other.top));
+            return score + overlapX * overlapY;
+          }, 0);
+          const distanceScore = Math.abs(candidate.x) + Math.abs(candidate.y) * 0.8;
+          const score = overlapScore * 100 + distanceScore;
+
+          if (score < bestScore) {
+            bestScore = score;
+            bestCandidate = candidate;
+          }
+        }
+
+        nextOffsets[measurement.id] = boundedOffset(measurement, bestCandidate);
+        placed.push(rectFor(measurement, bestCandidate));
+      }
+
+      setPinOffsets(nextOffsets);
+    };
+
+    layoutPins();
+    const observer = new ResizeObserver(layoutPins);
+    observer.observe(spectrum);
+    return () => observer.disconnect();
+  }, [outlets, selectedOutlet?.id]);
+
+  const filteredOutlets = outlets.filter((o) => {
     if (selectedCategory !== "All Outlets" && o.category !== selectedCategory) {
       return false;
     }
@@ -43,23 +199,15 @@ export function OutletsDirectory() {
   return (
     <div className="space-y-8">
       {/* Hero Intro */}
-      <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-gradient-to-b from-white/[0.05] via-white/[0.02] to-transparent p-6 sm:p-10 shadow-2xl">
-        <div
-          className="aurora-blob -top-24 right-0 size-72"
-          style={{ background: "var(--accent)" }}
-        />
-        <div
-          className="aurora-blob -bottom-32 left-10 size-64"
-          style={{ background: "var(--right-color)", animationDelay: "-9s" }}
-        />
-
+      <div className="relative overflow-hidden rounded-[28px] border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-[var(--shadow)] sm:p-10">
+        <div className="absolute inset-y-0 left-0 w-1 bg-[var(--accent)]" aria-hidden />
         <div className="relative">
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent)]">
+            <span className="border-l-2 border-[var(--accent)] pl-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-deep)]">
               Transparency & Calibration
             </span>
           </div>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl text-gradient">
+          <h1 className="text-gradient mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
             Media Bias & Reliability Map
           </h1>
           <p className="mt-2 max-w-2xl text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
@@ -69,92 +217,102 @@ export function OutletsDirectory() {
       </div>
 
       {/* Interactive 2D Spectrum Map Visualizer */}
-      <div className="rounded-3xl border border-[var(--card-border)] bg-gradient-to-b from-white/[0.02] to-black/40 p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-white/5 pb-4 mb-6">
-          <div>
+      <div className="rounded-3xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-[var(--shadow)]">
+        <div className="mb-6 flex flex-col gap-3 border-b border-[var(--card-border)] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--foreground)] flex items-center gap-2">
               <Scale className="size-4 text-[var(--accent)]" /> Global Media Spectrum
             </h3>
-            <p className="text-xs text-[var(--muted)]">
+            <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
               Horizontal: Political Lean (-100 Left to +100 Right) · Vertical: Factuality & Sourcing Reliability
             </p>
           </div>
-          <Badge variant="outline" className="text-xs">
-            {OUTLETS_DIRECTORY.length} Calibrated Outlets
+          <Badge variant="outline" className="w-fit shrink-0 text-xs">
+            {outlets.length} Outlets in directory
           </Badge>
         </div>
 
         {/* 2D Coordinate Grid */}
-        <div className="relative h-72 sm:h-84 w-full rounded-2xl border border-white/10 bg-black/40 p-4 overflow-hidden">
+        <div ref={spectrumRef} className="relative h-80 w-full overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--background)] p-4 sm:h-84">
           {/* Background Grid Lines */}
-          <div className="absolute inset-0 grid grid-cols-6 grid-rows-4 pointer-events-none opacity-20 divide-x divide-y divide-white/20" />
+          <div className="pointer-events-none absolute inset-0 grid grid-cols-6 grid-rows-4 divide-x divide-y divide-[var(--card-border)] opacity-80" />
 
           {/* Center Vertical Axis (Center / Neutral) */}
-          <div className="absolute inset-y-0 left-1/2 w-0.5 bg-white/20 -translate-x-1/2" />
+          <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--card-border)]" />
 
           {/* Spectrum Quadrant Labels */}
-          <div className="absolute top-2 left-3 text-[10px] uppercase font-bold tracking-widest text-[var(--left-color)] opacity-70">
+          <div className="absolute left-3 top-2 max-w-[42%] text-left text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--left-color)] opacity-70 sm:max-w-none sm:whitespace-nowrap">
             Left / High Reliability
           </div>
-          <div className="absolute top-2 right-3 text-[10px] uppercase font-bold tracking-widest text-[var(--right-color)] opacity-70">
+          <div className="absolute right-3 top-2 max-w-[42%] text-right text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--right-color)] opacity-70 sm:max-w-none sm:whitespace-nowrap">
             Right / High Reliability
           </div>
-          <div className="absolute bottom-2 left-3 text-[10px] uppercase font-bold tracking-widest text-[var(--left-color)] opacity-40">
+          <div className="absolute bottom-2 left-3 max-w-[42%] text-left text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--left-color)] opacity-40 sm:max-w-none sm:whitespace-nowrap">
             Left / Variable
           </div>
-          <div className="absolute bottom-2 right-3 text-[10px] uppercase font-bold tracking-widest text-[var(--right-color)] opacity-40">
+          <div className="absolute bottom-2 right-3 max-w-[42%] text-right text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--right-color)] opacity-40 sm:max-w-none sm:whitespace-nowrap">
             Right / Variable
           </div>
 
           {/* Outlet Pins */}
-          {OUTLETS_DIRECTORY.map((outlet) => {
+          {outlets.map((outlet) => {
             // Map lean -100..+100 to 5%..95% X
-            const posX = ((outlet.baselineLean + 100) / 200) * 88 + 6;
+            const lean = outlet.baselineLean ?? 0;
+            const posX = ((lean + 100) / 200) * 88 + 6;
             // Map reliability 60..100 to 80%..15% Y (higher reliability = higher up)
-            const posY = 100 - ((outlet.reliabilityScore - 60) / 40) * 75 - 12;
+            const reliability = outlet.reliabilityScore ?? 60;
+            const posY = 100 - ((reliability - 60) / 40) * 75 - 12;
 
             const isSelected = selectedOutlet?.id === outlet.id;
+            const offset = pinOffsets[outlet.id] ?? { x: 0, y: 0 };
 
             return (
-              <motion.button
+              <button
                 key={outlet.id}
                 type="button"
-                whileHover={{ scale: 1.15 }}
                 onClick={() => setSelectedOutlet(outlet)}
+                ref={(node) => {
+                  pinRefs.current[outlet.id] = node;
+                }}
                 className={cn(
-                  "absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-md transition-all",
+                  "absolute z-10 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-md transition-all hover:z-20",
                   isSelected
-                    ? "bg-[var(--accent)] text-white ring-4 ring-[var(--accent)]/40 scale-110"
-                    : outlet.baselineLean < -12
-                      ? "bg-blue-600/80 text-white border border-blue-400/40 hover:bg-blue-600"
-                      : outlet.baselineLean > 12
-                        ? "bg-rose-600/80 text-white border border-rose-400/40 hover:bg-rose-600"
-                        : "bg-slate-700/80 text-white border border-slate-500/40 hover:bg-slate-700",
+                    ? "bg-[var(--accent-deep)] text-white ring-4 ring-[var(--accent)]/25"
+                    : lean < -12
+                      ? "border border-[#b9d5e2] bg-[#e3f0f5] text-[#285c78] hover:bg-[#d6e9ef]"
+                      : lean > 12
+                        ? "border border-[#efc7c0] bg-[#f9e6e1] text-[#92564d] hover:bg-[#f5d9d3]"
+                        : "border border-[#d8d1c8] bg-[#f0ede9] text-[#6f675f] hover:bg-[#e7e1db]",
                 )}
-                style={{ left: `${posX}%`, top: `${posY}%` }}
-                title={`${outlet.name} (Lean: ${outlet.baselineLean}, Reliability: ${outlet.reliabilityScore}%)`}
+                style={{
+                  left: `${posX}%`,
+                  top: `${posY}%`,
+                  transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
+                }}
+                title={`${outlet.name} (Lean: ${outlet.baselineLean === null ? "not calibrated" : outlet.baselineLean}, Reliability: ${outlet.reliabilityScore !== null && outlet.reliabilityScore > 0 ? `${outlet.reliabilityScore}%` : "not rated"})`}
               >
-                {outlet.name}
-              </motion.button>
+                <span className="hidden sm:inline">{outlet.name}</span>
+                <span className="sm:hidden">{SHORT_OUTLET_NAMES[outlet.name] ?? outlet.name}</span>
+              </button>
             );
           })}
         </div>
 
         {/* Selected Outlet Quick View */}
         {selectedOutlet && (
-          <div className="mt-4 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-4 text-xs transition-all">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm text-white">{selectedOutlet.name}</span>
+          <div className="mt-4 rounded-2xl border border-[#c7e3e8] bg-[var(--accent-soft)] p-4 text-xs transition-all">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="max-w-full truncate text-sm font-bold text-[var(--foreground)]">{selectedOutlet.name}</span>
                 <Badge variant="outline">{selectedOutlet.category}</Badge>
                 <span className="text-[var(--muted)]">· {selectedOutlet.country}</span>
               </div>
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-emerald-300">
-                  Reliability: <span className="font-bold">{selectedOutlet.reliabilityScore}%</span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-mono text-[var(--success)]">
+                  Reliability: <span className="font-bold">{selectedOutlet.reliabilityScore !== null && selectedOutlet.reliabilityScore > 0 ? `${selectedOutlet.reliabilityScore}%` : "Not rated"}</span>
                 </span>
                 <span className="font-mono text-[var(--foreground)]">
-                  Lean: <span className="font-bold">{framingLabel(selectedOutlet.baselineLean)} ({selectedOutlet.baselineLean > 0 ? `+${selectedOutlet.baselineLean}` : selectedOutlet.baselineLean})</span>
+                  Lean: <span className="font-bold">{selectedOutlet.baselineLean === null ? "Not calibrated" : `${framingLabel(selectedOutlet.baselineLean)} (${selectedOutlet.baselineLean > 0 ? `+${selectedOutlet.baselineLean}` : selectedOutlet.baselineLean})`}</span>
                 </span>
               </div>
             </div>
@@ -174,7 +332,7 @@ export function OutletsDirectory() {
               placeholder="Search outlets by name, country, or domain..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 w-full rounded-xl border border-[var(--card-border)] bg-black/40 pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="h-9 w-full rounded-lg border border-[var(--card-border)] bg-[var(--card)] pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -185,8 +343,8 @@ export function OutletsDirectory() {
                 onClick={() => setSelectedCategory(cat)}
                 className={`rounded-lg px-3 py-1 font-medium transition-colors whitespace-nowrap ${
                   selectedCategory === cat
-                    ? "bg-[var(--accent)] text-white shadow-sm"
-                    : "text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                    ? "bg-[var(--accent-deep)] text-white shadow-sm"
+                    : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 }`}
               >
                 {cat}
@@ -197,26 +355,28 @@ export function OutletsDirectory() {
 
         {/* Directory Grid */}
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredOutlets.map((outlet) => (
+          {filteredOutlets.map((outlet) => {
+            const lean = outlet.baselineLean ?? 0;
+            return (
             <div
               key={outlet.id}
               id={outlet.id}
-              className="flex flex-col justify-between rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-5 transition-all hover:border-white/20 hover:bg-white/[0.03]"
+              className="min-w-0 flex flex-col justify-between rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-5 transition-all hover:border-[#b8d7df] hover:bg-white"
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-semibold text-sm text-[var(--foreground)]">{outlet.name}</h4>
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="min-w-0 truncate text-sm font-semibold text-[var(--foreground)]">{outlet.name}</h4>
                   <span
                     className={cn(
-                      "rounded px-1.5 py-0.2 text-[10px] font-semibold",
-                      outlet.baselineLean < -12
-                        ? "bg-blue-500/15 text-blue-300"
-                        : outlet.baselineLean > 12
-                          ? "bg-rose-500/15 text-rose-300"
-                          : "bg-slate-500/15 text-slate-300",
+                      "shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold",
+                      lean < -12
+                        ? "bg-[#e7f0f7] text-[#3f6f99]"
+                        : lean > 12
+                          ? "bg-[#fae9e5] text-[#a75d50]"
+                          : "bg-[#f0ede9] text-[#766f67]",
                     )}
                   >
-                    {framingLabel(outlet.baselineLean)}
+                    {outlet.baselineLean === null ? "Unrated" : framingLabel(outlet.baselineLean)}
                   </span>
                 </div>
 
@@ -231,14 +391,15 @@ export function OutletsDirectory() {
                 </p>
               </div>
 
-              <div className="mt-4 border-t border-white/5 pt-3 text-xs">
-                <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-                  <span>Ownership: {outlet.ownership}</span>
-                  <span className="font-medium text-emerald-400">{outlet.reliabilityScore}% reliable</span>
+              <div className="mt-4 border-t border-[var(--card-border)] pt-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+                  <span className="min-w-0 truncate">Ownership: {outlet.ownership}</span>
+                  <span className="font-medium text-[var(--success)]">{outlet.reliabilityScore !== null && outlet.reliabilityScore > 0 ? `${outlet.reliabilityScore}% reliable` : "Reliability not rated"}</span>
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

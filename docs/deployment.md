@@ -1,6 +1,6 @@
 # Deployment Guide
 
-> Definitive operational guide for deploying the Topic Intelligence platform across **Cloudflare Workers (Edge Serverless)** and **Docker / Self-Hosted (Containerized)** environments.
+> Definitive operational guide for deploying the Signal Ledger platform across **Cloudflare Workers (Edge Serverless)** and **Docker / Self-Hosted (Containerized)** environments.
 
 ---
 
@@ -43,10 +43,10 @@ flowchart TD
 
     subgraph Cloudflare["Cloudflare Global Network (Production)"]
         CF_EDGE["Edge Network · DDoS & WAF"]
-        WORKER["Worker: news-web<br/>(OpenNext + Next.js Server)"]
+        WORKER["Worker: news<br/>(OpenNext + Next.js Server)"]
         ASSETS["Cloudflare Assets Store<br/>(Static CSS, JS, Images)"]
         R2["Cloudflare R2: news-snapshots<br/>(Raw HTML/Gzip Archive)"]
-        CRON["Cloudflare Cron Triggers<br/>(Ingest · Cluster · Analyze · Brief)"]
+        CRON["Cloudflare Cron Triggers<br/>(Ingest; future stages when implemented)"]
 
         CF_EDGE --> WORKER
         CF_EDGE --> ASSETS
@@ -56,7 +56,7 @@ flowchart TD
 
     subgraph DataPlane["Data Plane"]
         NEON[("Neon PostgreSQL + pgvector<br/>(Serverless HTTP / HNSW Index)")]
-        LLM["🤖 LLM API Provider<br/>(Gemini / OpenAI)"]
+        LLM["🤖 OpenAI API<br/>(embeddings; analysis provider is not wired yet)"]
         FEEDS["📰 News Feeds & RSS APIs"]
     end
 
@@ -84,8 +84,8 @@ flowchart TD
 | Environment | Hosting Target | Worker Name / Container | Database Target | R2 Bucket | Cron Schedule |
 |---|---|---|---|---|---|
 | **Development** | Local Workerd / Miniflare | `wrangler dev` | Local Docker DB / Neon dev branch | `news-snapshots-preview` | Manual triggers |
-| **Staging** | Cloudflare Workers | `news-web-staging` | Neon `staging` branch | `news-snapshots-staging` | `*/15 * * * *` (Ingest only) |
-| **Production** | Cloudflare Workers | `news-web` | Neon `main` branch | `news-snapshots` | Ingest (10m), Cluster (hourly), Analyze (4h), Brief (daily) |
+| **Staging** | Cloudflare Workers | `news-staging` | Neon `staging` branch | `news-snapshots-staging` | `*/15 * * * *` (Ingest only) |
+| **Production** | Cloudflare Workers | `news` | Neon `main` branch | `news-snapshots` | Ingest (`*/10 * * * *`); later stages are not scheduled yet |
 | **Self-Hosted** | Docker / Compose | `news-web` (`:3000`) | `news-db` (`:5432`) | Local S3 or Neon | Cron container / systemd timer |
 
 ---
@@ -128,14 +128,16 @@ pnpm --filter @news/web exec wrangler secret put DATABASE_URL --env staging
 # Enter: postgresql://<user>:<pass>@<neon-staging-endpoint>.neon.tech/news?sslmode=require
 
 pnpm --filter @news/web exec wrangler secret put SENTRY_DSN --env staging
-pnpm --filter @news/web exec wrangler secret put LLM_API_KEY --env staging
+pnpm --filter @news/web exec wrangler secret put OPENAI_API_KEY --env staging
+pnpm --filter @news/web exec wrangler secret put CRON_SECRET --env staging
 
 # ── Production Secrets
 pnpm --filter @news/web exec wrangler secret put DATABASE_URL
 # Enter: postgresql://<user>:<pass>@<neon-prod-endpoint>.neon.tech/news?sslmode=require
 
 pnpm --filter @news/web exec wrangler secret put SENTRY_DSN
-pnpm --filter @news/web exec wrangler secret put LLM_API_KEY
+pnpm --filter @news/web exec wrangler secret put OPENAI_API_KEY
+pnpm --filter @news/web exec wrangler secret put CRON_SECRET
 ```
 
 ### Building OpenNext Worker Bundle
@@ -198,7 +200,7 @@ Production deployments leverage Cloudflare Workers Versioning:
 
 To bind your custom apex or subdomain (e.g. `news.example.com`):
 
-1. Go to **Cloudflare Dashboard → Workers & Pages → news-web → Settings → Domains & Routes**.
+1. Go to **Cloudflare Dashboard → Workers & Pages → news → Settings → Domains & Routes**.
 2. Click **Add Custom Domain** and enter `news.example.com`.
 3. Cloudflare automatically generates SSL certificates and provisions DNS routing.
 
@@ -282,13 +284,16 @@ Response:
 ```json
 {
   "status": "ok",
-  "service": "news-web",
+  "service": "news",
   "timestamp": "2026-08-26T14:35:00.000Z",
-  "uptime": 1420.5
+  "uptimeSeconds": 1420
 }
 ```
 
 Docker Compose and container orchestrators (Kubernetes, AWS ECS, Nomad, Coolify) use this endpoint to detect unrecoverable panics and restart unhealthy workers automatically.
+
+Use `/api/health/ready` for traffic admission: it returns `503` until the
+configured database responds to a probe.
 
 ---
 
@@ -355,9 +360,9 @@ Cron triggers configured in `apps/web/wrangler.jsonc`:
 | Trigger Schedule | Stage | Description | Failure Handling |
 |---|---|---|---|
 | `*/10 * * * *` | **Ingest** | Scrapes active topic RSS/APIs → R2 snapshots → dedupe → vector embeddings | Retries on next tick; snapshots immutable in R2 |
-| `17 * * * *` | **Cluster** | HNSW cosine similarity query in 48h sliding window → event group creation | Idempotent cluster convergence |
-| `33 */4 * * *` | **Analyze** | LLM scoring (framing, language, source quality, comparisons) | Analyses versioned; retried on failure |
-| `0 5 * * *` | **Brief** | Daily situation summary + delta calculations | Fallback to previous day's brief if generation errors |
+| — | **Cluster** | Planned: HNSW cosine similarity query in a 48h sliding window | Not scheduled until `packages/clustering` exists |
+| — | **Analyze** | Planned: LLM scoring and source-quality panels | Not scheduled until `packages/analysis` exists |
+| — | **Brief** | Planned: daily situation summary and delta calculations | Not scheduled until `packages/briefing` exists |
 
 ---
 

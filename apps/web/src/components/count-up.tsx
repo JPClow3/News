@@ -59,7 +59,7 @@ export function ConfidenceGauge({ confidence }: { confidence: number }) {
 
   return (
     <div ref={ref} className="flex items-center gap-2 text-sm">
-      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/8">
+      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--background)]">
         <motion.div
           className="h-full rounded-full bg-[var(--accent)]"
           initial={{ width: "0%" }}

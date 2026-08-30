@@ -8,15 +8,16 @@
 //
 // Secrets required per environment (set via `wrangler secret put <NAME> [--env staging]`):
 //   - DATABASE_URL: Neon PostgreSQL connection string with SSL
+//   - OPENAI_API_KEY: embedding API key required by the ingest pipeline
+//   - CRON_SECRET: required to protect manual ingest endpoint requests
 //   - SENTRY_DSN: (optional) Sentry project DSN
-//   - LLM_API_KEY: (optional) LLM provider API key for pipeline analyses
 //
 // Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "news-web",
-  "main": ".open-next/worker.js",
-  "compatibility_date": "2025-02-15",
+  "name": "news",
+  "main": "src/cf-worker.ts",
+  "compatibility_date": "2026-08-27",
   "compatibility_flags": ["nodejs_compat_v2"],
   "assets": {
     "directory": ".open-next/assets",
@@ -37,13 +38,11 @@
       "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache", "BucketCachePurge"]
     }
   ],
-  // Cron triggers drive the four pipelines: ingest → cluster → analyze → brief.
+  // Only implemented stages are scheduled. Add cluster/analyze/brief entries
+  // when their workers exist so production never reports a successful no-op.
   "triggers": {
     "crons": [
-      "*/10 * * * *", // ingest — every 10 minutes
-      "17 * * * *",   // cluster — hourly at :17
-      "33 */4 * * *", // analyze — every 4 hours at :33
-      "0 5 * * *"     // brief — daily at 05:00 UTC
+      "*/10 * * * *" // ingest — every 10 minutes
     ]
   },
   "observability": {
@@ -67,7 +66,7 @@
     // Staging environment
     // Deploy with: pnpm deploy:staging
     "staging": {
-      "name": "news-web-staging",
+      "name": "news-staging",
       // Mirror the top-level DO bindings; envs don't inherit them.
       // The v1 migration at the top level covers all new classes globally.
       "durable_objects": {

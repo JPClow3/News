@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWords, makeExcerpt, stripHtml } from "./html";
+import { countWords, extractArticleText, makeExcerpt, stripHtml } from "./html";
 
 describe("stripHtml", () => {
   it("removes script and style blocks entirely", () => {
@@ -14,6 +14,7 @@ describe("stripHtml", () => {
 
   it("decodes common HTML entities", () => {
     expect(stripHtml("Tom &amp; Jerry &nbsp; &quot;hello&quot;")).toBe('Tom & Jerry "hello"');
+    expect(stripHtml("It&#x27;s a test")).toBe("It's a test");
   });
 
   it("collapses runs of whitespace", () => {
@@ -35,6 +36,24 @@ describe("makeExcerpt", () => {
 
   it("returns the input unchanged when it fits", () => {
     expect(makeExcerpt("short text", 100)).toBe("short text");
+  });
+});
+
+describe("extractArticleText", () => {
+  it("prefers the semantic article container over page chrome", () => {
+    const html = `
+      <body><nav>Navigation and unrelated links</nav>
+      <article><h1>Headline</h1><p>${"Article body ".repeat(20)}</p></article>
+      <footer>Footer links</footer></body>`;
+    const text = extractArticleText(html);
+    expect(text).toContain("Headline");
+    expect(text).not.toContain("Navigation");
+    expect(text).not.toContain("Footer");
+  });
+
+  it("understands publisher rich-text markers", () => {
+    const html = `<main><div data-testid="rich-text"><p>${"The article paragraph ".repeat(20)}</p></div></main>`;
+    expect(extractArticleText(html)).toContain("The article paragraph");
   });
 });
 

@@ -34,6 +34,12 @@ export const EMBEDDING_DIMENSIONS = 1536;
 
 export const topicStatusEnum = pgEnum("topic_status", ["active", "paused"]);
 export const analysisStatusEnum = pgEnum("analysis_status", ["ok", "failed"]);
+export const ingestRunStatusEnum = pgEnum("ingest_run_status", [
+  "running",
+  "ok",
+  "partial",
+  "failed",
+]);
 export const deltaDirectionEnum = pgEnum("delta_direction", [
   "up",
   "down",
@@ -87,6 +93,33 @@ export const outlets = pgTable("outlets", {
   baselineConfidence: smallint("baseline_confidence"),
 });
 
+/** HTTP validators and last outcome for conditional feed requests. */
+export const feedCache = pgTable("feed_cache", {
+  feedUrl: text("feed_url").primaryKey(),
+  etag: text("etag"),
+  lastModified: text("last_modified"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  lastStatus: smallint("last_status"),
+  lastError: text("last_error"),
+});
+
+/** Durable per-topic ingest outcome. A running row also exposes interrupted runs. */
+export const ingestRuns = pgTable(
+  "ingest_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    status: ingestRunStatusEnum("status").notNull().default("running"),
+    metrics: jsonb("metrics").$type<Record<string, number>>().notNull().default({}),
+    errors: jsonb("errors").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  },
+  (t) => [index("ingest_runs_topic_started_idx").on(t.topicId, t.startedAt)],
+);
+
 /* ── Articles & analysis ──────────────────────────────────────── */
 
 export const articles = pgTable(
@@ -105,6 +138,7 @@ export const articles = pgTable(
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
     snapshotKey: text("snapshot_key"),
+    excerpt: text("excerpt"),
     wordCount: integer("word_count"),
     dedupeOf: uuid("dedupe_of"),
   },
@@ -235,6 +269,11 @@ export const topicsRelations = relations(topics, ({ many }) => ({
   articles: many(articles),
   events: many(events),
   briefings: many(briefings),
+  ingestRuns: many(ingestRuns),
+}));
+
+export const ingestRunsRelations = relations(ingestRuns, ({ one }) => ({
+  topic: one(topics, { fields: [ingestRuns.topicId], references: [topics.id] }),
 }));
 
 export const articlesRelations = relations(articles, ({ one, many }) => ({

@@ -1,4 +1,4 @@
-# @news/db
+# @news/db — Signal Ledger data layer
 
 > Drizzle ORM schema, Neon PostgreSQL HTTP client, and pgvector HNSW vector index definitions.
 
@@ -12,7 +12,9 @@
 - `follows`: Composite relation linking users to topics
 - `topics`: Active and paused tracking topics (`slug`, `displayName`, `query`)
 - `outlets`: News publications with historical bias baseline metrics (`baselineLean`, `baselineConfidence`)
-- `articles`: Normalized ingested news articles with R2 snapshot pointers (`snapshotKey`)
+- `articles`: Normalized ingested news articles with scraped excerpts and R2 snapshot pointers (`excerpt`, `snapshotKey`)
+- `feedCache`: Conditional-request metadata for RSS/Atom feeds (`ETag`, `Last-Modified`, and last outcome)
+- `ingestRuns`: Durable per-topic run status, counters, and bounded error details (including interrupted `running` rows)
 - `articleEmbeddings`: 1536-dimensional embedding vectors with HNSW cosine distance indexing (`hnsw` / `vector_cosine_ops`)
 - `analyses`: Versioned multi-dimensional LLM assessments (`framingScore`, `panels`, `framingProse`, `comparisonProse`)
 - `events`: Clustered developments with calculated political coverage splits (`coverageLeft`, `coverageCenter`, `coverageRight`)

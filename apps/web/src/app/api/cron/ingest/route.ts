@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { runIngest, type WorkerBindings } from "@/lib/server/ingest";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { getRuntimeBindings } from "@/lib/server/runtime-env";
 
 export const runtime = "nodejs";
 
@@ -13,13 +13,19 @@ export const runtime = "nodejs";
  * `@news/ingestion` using the bindings exposed via the OpenNext
  * request context (DATABASE_URL, OPENAI_API_KEY, SNAPSHOT_BUCKET).
  *
- * Auth: when `CRON_SECRET` is set, requests must include
- * `Authorization: Bearer <secret>` or `X-Cron-Secret: <secret>`. When the
- * secret is unset, the route is open — convenient for local dev with
- * `wrangler dev` but you should set one in any deployed environment.
+ * Auth: every deployed request must include `Authorization: Bearer <secret>`
+ * or `X-Cron-Secret: <secret>`. Only local development/tests may omit it.
  */
 async function handle(request: Request): Promise<NextResponse> {
-  const expected = process.env.CRON_SECRET;
+  const runtime = getRuntimeBindings();
+  const expected = runtime.CRON_SECRET;
+  const localFallbacksAllowed = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+  if (!expected && !localFallbacksAllowed) {
+    return NextResponse.json(
+      { ok: false, error: "CRON_SECRET is not configured", code: "CRON_SECRET_MISSING" },
+      { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
+    );
+  }
   if (expected) {
     const auth = request.headers.get("authorization") ?? "";
     const headerSecret = request.headers.get("x-cron-secret") ?? "";
@@ -34,38 +40,46 @@ async function handle(request: Request): Promise<NextResponse> {
   // back to process.env so the same code runs under `next dev` and on
   // Cloudflare Workers.
   const bindings: WorkerBindings = {
-    DATABASE_URL: process.env.DATABASE_URL,
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    DATABASE_URL: runtime.DATABASE_URL,
+    OPENAI_API_KEY: runtime.OPENAI_API_KEY,
+    CRON_SECRET: runtime.CRON_SECRET,
+    SNAPSHOT_BUCKET: runtime.SNAPSHOT_BUCKET as WorkerBindings["SNAPSHOT_BUCKET"],
+    ALLOW_IN_MEMORY_SNAPSHOT: localFallbacksAllowed,
+    ALLOW_STUB_EMBEDDER: localFallbacksAllowed,
   };
 
-  try {
-    const ctx = getCloudflareContext() as unknown as { env?: Record<string, unknown> };
-    const env = ctx?.env;
-    if (env) {
-      bindings.DATABASE_URL = (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL;
-      bindings.OPENAI_API_KEY = (env.OPENAI_API_KEY as string | undefined) ?? bindings.OPENAI_API_KEY;
-      bindings.SNAPSHOT_BUCKET = env.SNAPSHOT_BUCKET as WorkerBindings["SNAPSHOT_BUCKET"];
-    }
-  } catch {
-    // getCloudflareContext throws outside an OpenNext request — fall through.
-  }
-
   const startedAt = Date.now();
+  const topicSlug = new URL(request.url).searchParams.get("topic")?.trim() || undefined;
   try {
-    const results = await runIngest(bindings);
+    const results = await runIngest(bindings, topicSlug);
+    const status = results.some((result) => result.status === "failed")
+      ? "failed"
+      : results.some((result) => result.status === "partial")
+        ? "partial"
+        : "ok";
     return NextResponse.json(
       {
-        ok: true,
+        ok: status === "ok",
+        status,
         durationMs: Date.now() - startedAt,
         results,
       },
-      { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } },
+      {
+        status: status === "failed" ? 500 : status === "partial" ? 207 : 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const code = err instanceof Error && "code" in err
+      ? (err as Error & { code?: string }).code
+      : undefined;
     return NextResponse.json(
-      { ok: false, error: message, durationMs: Date.now() - startedAt },
-      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { ok: false, error: message, code, durationMs: Date.now() - startedAt },
+      {
+        status: code === "TOPIC_NOT_FOUND" ? 404 : code?.endsWith("_MISSING") ? 503 : 500,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
     );
   }
 }

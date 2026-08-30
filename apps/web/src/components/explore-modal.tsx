@@ -12,8 +12,9 @@ import {
   X,
   ArrowUpRight,
 } from "lucide-react";
-import { getAllTopics } from "@/lib/mock-data";
+import { TopicIcon } from "./topic-icon";
 import { useUserStore } from "@/lib/user-store";
+import { useTopicCatalog } from "@/lib/topic-catalog";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CustomTopicDialog } from "./custom-topic-dialog";
@@ -39,7 +40,7 @@ export function ExploreModal({
   const [showCustomDialog, setShowCustomDialog] = useState(false);
 
   const { isFollowing, toggleFollow } = useUserStore();
-  const allTopics = getAllTopics();
+  const allTopics = useTopicCatalog();
 
   const filteredTopics = allTopics.filter((t) => {
     if (selectedCategory !== "All Categories" && t.category !== selectedCategory) {
@@ -68,17 +69,17 @@ export function ExploreModal({
                     <Compass className="size-4" />
                   </span>
                   <Dialog.Title className="text-xl font-bold tracking-tight text-[var(--foreground)]">
-                    Explore Intelligence Topics
+                    Explore topics
                   </Dialog.Title>
                 </div>
                 <Dialog.Description className="mt-1.5 text-xs sm:text-sm text-[var(--muted)]">
-                  Discover and follow evolving AI topic intelligence models across global sectors.
+                  Discover and follow living briefings across global sectors.
                 </Dialog.Description>
               </div>
 
               <Dialog.Close asChild>
                 <button
-                  className="rounded-lg p-2 text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                  className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                   aria-label="Close"
                 >
                   <X className="size-4" />
@@ -95,7 +96,7 @@ export function ExploreModal({
                   placeholder="Search topics by subject or keyword..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[var(--card-border)] bg-black/40 pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                  className="h-9 w-full rounded-xl border border-[var(--card-border)] bg-[var(--background)] pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
 
@@ -119,7 +120,7 @@ export function ExploreModal({
                   className={`rounded-lg px-3 py-1 font-medium transition-colors whitespace-nowrap ${
                     selectedCategory === cat
                       ? "bg-[var(--accent)] text-white shadow-sm"
-                      : "text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                      : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                   }`}
                 >
                   {cat}
@@ -135,11 +136,13 @@ export function ExploreModal({
                 return (
                   <div
                     key={topic.slug}
-                    className="flex flex-col justify-between rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-4 transition-all hover:border-white/20 hover:bg-white/[0.03]"
+                    className="flex flex-col justify-between rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 transition-all hover:border-[#b8d7df] hover:bg-white"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-2xl" aria-hidden>{topic.icon}</span>
+                        <span className="flex size-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                          <TopicIcon slug={topic.slug} icon={topic.icon} className="size-5" />
+                        </span>
                         <Badge variant="outline" className="text-[10px]">
                           {topic.category}
                         </Badge>
@@ -158,7 +161,7 @@ export function ExploreModal({
                       </p>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3">
+                    <div className="mt-4 flex items-center justify-between border-t border-[var(--card-border)] pt-3">
                       <span className="text-[11px] text-[var(--muted)] tabular-nums">
                         {topic.deltas.length} deltas · {topic.events.length} developments
                       </span>
@@ -172,7 +175,7 @@ export function ExploreModal({
                         >
                           {following ? (
                             <>
-                              <Check className="size-3 text-emerald-400" />
+                              <Check className="size-3 text-[var(--success)]" />
                               <span>Following</span>
                             </>
                           ) : (
@@ -186,7 +189,7 @@ export function ExploreModal({
                         <Link
                           href={`/topic/${topic.slug}`}
                           onClick={() => onOpenChange(false)}
-                          className="rounded-lg p-1 text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                          className="rounded-lg p-1 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                         >
                           <ArrowUpRight className="size-4" />
                         </Link>

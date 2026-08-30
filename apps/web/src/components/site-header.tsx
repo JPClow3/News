@@ -8,7 +8,6 @@ import {
   Bookmark,
   Compass,
   Heart,
-  Newspaper,
   Scale,
   Search,
   Settings,
@@ -22,6 +21,7 @@ import { SavedArticlesModal } from "./saved-articles-modal";
 import { SettingsDialog } from "./settings-dialog";
 import { MobileNav } from "./mobile-nav";
 import { PwaInstallPrompt } from "./pwa-install-prompt";
+import { BrandLockup, BrandMark } from "./brand-lockup";
 import { cn } from "@/lib/utils";
 
 export function SiteHeader() {
@@ -37,20 +37,16 @@ export function SiteHeader() {
   return (
     <>
       <header className="glass sticky top-0 z-40">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between px-4 sm:px-6">
           {/* Logo */}
           <div className="flex items-center gap-6">
             <Link
               href="/"
-              className="flex items-center gap-2 font-bold tracking-tight text-base sm:text-lg group"
+              className="group flex items-center gap-2 rounded-lg py-1 pr-2 font-bold tracking-tight text-base sm:text-lg"
+              aria-label="Signal Ledger home"
             >
-              <div className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-tr from-[var(--accent)] to-purple-500 text-white shadow-md shadow-[var(--accent)]/20 transition-transform group-hover:scale-105">
-                <Newspaper className="size-4" aria-hidden />
-              </div>
-              <span className="text-gradient">News</span>
-              <span className="hidden sm:inline-block rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)] uppercase tracking-wider">
-                Intelligence
-              </span>
+              <span className="transition-transform group-hover:scale-[1.03] sm:hidden"><BrandMark className="size-8" /></span>
+              <span className="hidden transition-transform group-hover:scale-[1.03] sm:inline-flex"><BrandLockup /></span>
             </Link>
           </div>
 
@@ -58,11 +54,11 @@ export function SiteHeader() {
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
-            className="flex items-center gap-2 rounded-xl border border-[var(--card-border)] bg-black/40 px-3 py-1.5 text-xs text-[var(--muted)] hover:border-white/20 hover:text-white transition-all max-w-[220px] sm:max-w-[280px] w-full mx-2"
+            className="mx-2 flex w-full max-w-[220px] items-center gap-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] px-3 py-1.5 text-xs text-[var(--muted)] transition-all hover:border-[#b8d7df] hover:text-[var(--foreground)] sm:max-w-[280px]"
           >
             <Search className="size-3.5 shrink-0" />
-            <span className="truncate flex-1 text-left">Search intelligence...</span>
-            <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.2 text-[10px] font-mono">
+            <span className="truncate flex-1 text-left">Search stories...</span>
+            <kbd className="hidden items-center gap-0.5 rounded border border-[var(--card-border)] bg-[var(--background)] px-1.5 py-0.2 font-mono text-[10px] sm:inline-flex">
               ⌘K
             </kbd>
           </button>
@@ -74,7 +70,7 @@ export function SiteHeader() {
               variant="ghost"
               size="sm"
               onClick={() => setExploreOpen(true)}
-              className="hidden sm:inline-flex gap-1.5 text-xs text-[var(--muted)] hover:text-white"
+              className="hidden gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)] sm:inline-flex"
             >
               <Compass className="size-3.5" />
               <span>Explore</span>
@@ -86,8 +82,8 @@ export function SiteHeader() {
               className={cn(
                 "hidden sm:inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
                 pathname === "/outlets"
-                  ? "bg-white/15 text-white"
-                  : "text-[var(--muted)] hover:bg-white/5 hover:text-white",
+                  ? "bg-[var(--accent-soft)] text-[var(--accent-deep)]"
+                  : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               <Scale className="size-3.5" />
@@ -101,7 +97,7 @@ export function SiteHeader() {
               onClick={() => setFollowingOpen(true)}
               className="hidden sm:inline-flex gap-1.5 text-xs h-8"
             >
-              <Heart className="size-3.5 text-rose-400 fill-rose-400/30" />
+              <Heart className="size-3.5 fill-[#f4deda] text-[var(--right-color)]" />
               <span>Following</span>
               <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--accent)] tabular-nums">
                 {followedSlugs.length}
@@ -114,10 +110,10 @@ export function SiteHeader() {
                 variant="ghost"
                 size="sm"
                 onClick={() => setSavedOpen(true)}
-                className="hidden sm:inline-flex h-8 p-2 text-[var(--muted)] hover:text-white"
+                className="hidden h-8 p-2 text-[var(--muted)] hover:text-[var(--foreground)] sm:inline-flex"
                 title="Saved articles"
               >
-                <Bookmark className="size-4 text-emerald-400 fill-emerald-400/20" />
+                <Bookmark className="size-4 fill-[#e2f0e5] text-[var(--success)]" />
               </Button>
             )}
 
@@ -126,7 +122,7 @@ export function SiteHeader() {
               variant="ghost"
               size="sm"
               onClick={() => setSettingsOpen(true)}
-              className="h-8 p-2 text-[var(--muted)] hover:text-white"
+              className="h-8 p-2 text-[var(--muted)] hover:text-[var(--foreground)]"
               title="Preferences & Settings"
             >
               <Settings className="size-4" />

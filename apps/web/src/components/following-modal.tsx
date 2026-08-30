@@ -10,8 +10,9 @@ import {
   X,
   ArrowUpRight,
 } from "lucide-react";
-import { getAllTopics } from "@/lib/mock-data";
+import { TopicIcon } from "./topic-icon";
 import { useUserStore } from "@/lib/user-store";
+import { useTopicCatalog } from "@/lib/topic-catalog";
 import { Button } from "./ui/button";
 
 export function FollowingModal({
@@ -24,7 +25,7 @@ export function FollowingModal({
   onOpenExplore?: () => void;
 }) {
   const { followedSlugs, toggleFollow } = useUserStore();
-  const allTopics = getAllTopics();
+  const allTopics = useTopicCatalog();
 
   const followedTopics = allTopics.filter((t) => followedSlugs.includes(t.slug));
 
@@ -44,11 +45,11 @@ export function FollowingModal({
                 </Dialog.Title>
               </div>
               <Dialog.Description className="mt-1 text-xs text-[var(--muted)]">
-                Manage your active topics. Evolving models and daily deltas are tracked for all followed topics.
+                Manage your active topics. Living briefings and daily deltas are tracked for everything you follow.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white">
+              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]">
                 <X className="size-4" />
               </button>
             </Dialog.Close>
@@ -58,7 +59,7 @@ export function FollowingModal({
             {followedTopics.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--card-border)] p-8 text-center">
                 <p className="text-sm font-medium text-[var(--foreground)]">You are not following any topics yet</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">Explore the intelligence catalog to follow subjects.</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">Explore the topic catalog to follow subjects.</p>
                 <Button
                   variant="default"
                   size="sm"
@@ -76,14 +77,16 @@ export function FollowingModal({
               followedTopics.map((topic) => (
                 <div
                   key={topic.slug}
-                  className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-white/[0.015] p-4 transition-colors hover:bg-white/[0.03]"
+                  className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 transition-colors hover:bg-[var(--accent-soft)]/45"
                 >
                   <Link
                     href={`/topic/${topic.slug}`}
                     onClick={() => onOpenChange(false)}
                     className="flex items-center gap-3.5 min-w-0 flex-1 group"
                   >
-                    <span className="text-2xl" aria-hidden>{topic.icon}</span>
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                      <TopicIcon slug={topic.slug} icon={topic.icon} className="size-5" />
+                    </span>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)] transition-colors truncate">
                         {topic.displayName}
@@ -98,7 +101,7 @@ export function FollowingModal({
                     <Link
                       href={`/topic/${topic.slug}`}
                       onClick={() => onOpenChange(false)}
-                      className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white"
+                      className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                       title="Open topic"
                     >
                       <ArrowUpRight className="size-4" />
@@ -108,7 +111,7 @@ export function FollowingModal({
                       variant="ghost"
                       size="sm"
                       onClick={() => toggleFollow(topic.slug)}
-                      className="h-8 px-2 text-xs text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+                      className="h-8 px-2 text-xs text-[var(--danger)] hover:bg-[#fbefed] hover:text-[var(--danger)]"
                       title="Unfollow topic"
                     >
                       <Trash2 className="size-3.5" />

@@ -39,19 +39,21 @@ export type MockArticle = {
   outletLogo?: string;
   author: string;
   readTime: string;
-  baselineScore: number;
+  baselineScore: number | null;
+  /** Database-backed articles can be present before their outlet is calibrated. */
+  baselineKnown?: boolean;
   title: string;
   snippet: string;
   publishedAt: string;
   url: string;
-  analysis: ExtendedAnalysis | null;
+  analysis: (Analysis | ExtendedAnalysis) | null;
 };
 
 export type RichDelta = Delta & {
   id: string;
-  category: "Military" | "Diplomacy" | "Policy" | "Technology" | "Markets" | "Energy" | "Science" | "General" | "Development";
-  impact: "High" | "Moderate" | "Low";
-  details: string;
+  category?: "Military" | "Diplomacy" | "Policy" | "Technology" | "Markets" | "Energy" | "Science" | "General" | "Development";
+  impact?: "High" | "Moderate" | "Low";
+  details?: string;
   sourceArticleIds: string[];
 };
 
@@ -77,9 +79,11 @@ export type RichTopic = {
     outletsScanned: number;
     model: string;
     lastUpdated: string;
-    factCheckScore: number;
+    factCheckScore: number | null;
+    briefingStatus?: "generated" | "pending";
+    confidenceLabel?: string;
   };
-  audioBriefing: {
+  audioBriefing?: {
     durationSeconds: number;
     audioUrl?: string;
     transcript: string;
@@ -95,11 +99,12 @@ export type OutletProfile = {
   name: string;
   domain: string;
   category: "Wire Service" | "Mainstream Press" | "Broadcast" | "Digital Native" | "Financial";
-  baselineLean: number; // -100 to +100
-  reliabilityScore: number; // 0 to 100
+  baselineLean: number | null; // -100 to +100, null until calibrated
+  reliabilityScore: number | null; // 0 to 100, null until rated
   country: string;
   ownership: string;
   description: string;
+  calibrationStatus?: "calibrated" | "not-calibrated";
 };
 
 /* ── Global Outlets Directory ───────────────────────────────── */
@@ -887,7 +892,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "russia-ukraine-war",
     displayName: "Russia–Ukraine War",
     category: "Geopolitics",
-    icon: "🇺🇦",
+    icon: "flag",
     description: "Daily frontline movements, diplomatic maneuvering, Western weapons commitments, and infrastructure attacks.",
     isFollowedDefault: true,
     situationMd:
@@ -1035,7 +1040,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "ai-regulation",
     displayName: "AI Safety & Frontier Antitrust",
     category: "Technology & AI",
-    icon: "🤖",
+    icon: "bot",
     description: "Tracking the EU AI Act enforcement, US frontier model safety standards, open weights debate, and antitrust scrutiny.",
     isFollowedDefault: true,
     situationMd:
@@ -1148,7 +1153,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "clean-energy-transition",
     displayName: "Clean Energy Transition & Grid Wars",
     category: "Energy & Climate",
-    icon: "⚡",
+    icon: "zap",
     description: "Grid capacity bottlenecks, solar and battery manufacturing tariffs, nuclear SMR developments, and transition economics.",
     isFollowedDefault: true,
     situationMd:
@@ -1231,7 +1236,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "semiconductor-supply-chain",
     displayName: "Global Semiconductor Geopolitics",
     category: "Global Economy",
-    icon: "🪙",
+    icon: "cpu",
     description: "Advanced lithography export controls, fab construction milestones (TSMC, Intel, Samsung), and packaging chokepoints.",
     isFollowedDefault: false,
     situationMd:
@@ -1314,7 +1319,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "commercial-space-race",
     displayName: "Commercial Space Race & Artemis",
     category: "Science & Space",
-    icon: "🚀",
+    icon: "rocket",
     description: "Starship orbital refueling milestones, Lunar Gateway contracts, satellite mega-constellations, and space economics.",
     isFollowedDefault: false,
     situationMd:
@@ -1388,7 +1393,7 @@ export const TOPICS_DATA: Record<string, RichTopic> = {
     slug: "crispr-gene-editing",
     displayName: "CRISPR Therapeutics & Bio-Ethics",
     category: "Science & Space",
-    icon: "🧬",
+    icon: "dna",
     description: "In vivo base editing trials, cardiovascular and oncology applications, regulatory approvals, and global pricing models.",
     isFollowedDefault: false,
     situationMd:
@@ -1485,6 +1490,13 @@ export function getTopicBySlug(slug: string): RichTopic | undefined {
   return TOPICS_DATA[slug] || TOPICS_DATA["russia-ukraine-war"];
 }
 
+/** Strict lookup for route validation. The legacy helper intentionally keeps
+ * its demo fallback for client-side widgets, but routes must not turn unknown
+ * slugs into the Russia–Ukraine page. */
+export function getExactTopicBySlug(slug: string): RichTopic | undefined {
+  return TOPICS_DATA[slug];
+}
+
 export function getAllTopics(): RichTopic[] {
   return Object.values(TOPICS_DATA);
 }
@@ -1492,4 +1504,3 @@ export function getAllTopics(): RichTopic[] {
 export function getArticlesForTopic(slug: string): MockArticle[] {
   return MOCK_ARTICLES.filter((a) => a.topicSlug === slug);
 }
-

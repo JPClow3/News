@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   ArrowUpRight,
@@ -11,7 +12,7 @@ import {
   Grid3X3,
   List,
   Search,
-  Sparkles,
+  FileSearch,
   X,
 } from "lucide-react";
 import type { MockArticle } from "@/lib/mock-data";
@@ -22,23 +23,63 @@ import { Button } from "./ui/button";
 import { useUserStore } from "@/lib/user-store";
 import { cn, relativeTime } from "@/lib/utils";
 import { framingLabel } from "@news/core";
+import { getPublicationVisual } from "@/lib/visual-assets";
+
+function SpectrumBadge({
+  score,
+  style,
+}: {
+  score: number | null;
+  style: "gradient" | "segmented" | "numeric";
+}) {
+  if (score === null) {
+    return <span data-spectrum-style={style}>Not rated</span>;
+  }
+  const label = framingLabel(score);
+  if (style === "numeric") {
+    return <span data-spectrum-style={style}>{score > 0 ? `+${score}` : score}</span>;
+  }
+  if (style === "segmented") {
+    const active = score < -12 ? 0 : score > 12 ? 2 : 1;
+    return (
+      <span data-spectrum-style={style} className="inline-flex items-center gap-1" title={label}>
+        {["bg-[var(--left-color)]", "bg-[var(--center-color)]", "bg-[var(--right-color)]"].map((color, index) => (
+          <span key={color} className={cn("h-1.5 w-3 rounded-full opacity-25", color, index === active && "opacity-100")} />
+        ))}
+        <span className="sr-only">{label}</span>
+      </span>
+    );
+  }
+  return <span data-spectrum-style={style}>{label}</span>;
+}
 
 export function ArticleList({
   articles,
   selectedEventFilter,
   onClearEventFilter,
+  compactView = false,
+  spectrumStyle = "gradient",
 }: {
   articles: MockArticle[];
   selectedEventFilter?: string | null;
   onClearEventFilter?: () => void;
+  compactView?: boolean;
+  spectrumStyle?: "gradient" | "segmented" | "numeric";
 }) {
   const [selected, setSelected] = useState<MockArticle | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [leanFilter, setLeanFilter] = useState<"all" | "left" | "center" | "right">("all");
   const [analysisOnly, setAnalysisOnly] = useState(false);
-  const [viewMode, setViewMode] = useState<"grid" | "list" | "reader">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "list" | "reader">("list");
 
-  const { savedArticleIds, toggleSaveArticle } = useUserStore();
+  const { isLoaded, savedArticleIds, toggleSaveArticle, rememberArticles, preferences } = useUserStore();
+
+  useEffect(() => {
+    if (isLoaded && preferences.offlineEnabled) rememberArticles(articles);
+    // Article props are the cache boundary; the store method is intentionally
+    // omitted because it is recreated by the provider on each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [articles, isLoaded, preferences.offlineEnabled]);
 
   const filteredArticles = articles.filter((article) => {
     // Event filter
@@ -56,6 +97,8 @@ export function ArticleList({
     }
 
     // Political lean filter
+    if (leanFilter !== "all" && (article.baselineKnown === false || article.baselineScore === null)) return false;
+    if (article.baselineScore === null) return true;
     if (leanFilter === "left" && article.baselineScore >= -12) return false;
     if (leanFilter === "right" && article.baselineScore <= 12) return false;
     if (leanFilter === "center" && (article.baselineScore < -12 || article.baselineScore > 12)) return false;
@@ -67,9 +110,9 @@ export function ArticleList({
   });
 
   return (
-    <div className="space-y-4">
+    <div id="article-reports" className="scroll-mt-24 space-y-4">
       {/* Controls Bar: Search, Filters & View Mode */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--card-border)] bg-white/[0.02] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         {/* Search Input */}
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted)]" />
@@ -78,12 +121,14 @@ export function ArticleList({
             placeholder="Search articles by headline or outlet..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-9 w-full rounded-xl border border-[var(--card-border)] bg-black/30 pl-9 pr-8 text-xs text-[var(--foreground)] placeholder-[var(--muted)] transition-colors focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="h-9 w-full rounded-lg border border-[var(--card-border)] bg-[var(--background)] pl-9 pr-8 text-xs text-[var(--foreground)] placeholder-[var(--muted)] transition-colors focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
           {searchQuery && (
             <button
+              type="button"
+              aria-label="Clear article search"
               onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-white"
+              className="absolute right-1 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
             >
               <X className="size-3.5" />
             </button>
@@ -93,43 +138,47 @@ export function ArticleList({
         {/* Filter Pills & View Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
           {/* Political Lean Chips */}
-          <div className="flex items-center gap-1 rounded-lg bg-black/30 p-1 border border-[var(--card-border)] text-xs">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-1 text-xs">
             <button
               type="button"
+              aria-pressed={leanFilter === "all"}
               onClick={() => setLeanFilter("all")}
               className={cn(
-                "rounded-md px-2 py-0.5 font-medium transition-colors",
-                leanFilter === "all" ? "bg-white/20 text-white" : "text-[var(--muted)] hover:text-white",
+                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                leanFilter === "all" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               All
             </button>
             <button
               type="button"
+              aria-pressed={leanFilter === "left"}
               onClick={() => setLeanFilter("left")}
               className={cn(
-                "rounded-md px-2 py-0.5 font-medium transition-colors",
-                leanFilter === "left" ? "bg-[var(--left-color)]/25 text-[#93b7ff]" : "text-[var(--muted)] hover:text-white",
+                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                leanFilter === "left" ? "bg-[#e7f0f7] text-[#3f6f99]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               Left
             </button>
             <button
               type="button"
+              aria-pressed={leanFilter === "center"}
               onClick={() => setLeanFilter("center")}
               className={cn(
-                "rounded-md px-2 py-0.5 font-medium transition-colors",
-                leanFilter === "center" ? "bg-slate-500/25 text-slate-200" : "text-[var(--muted)] hover:text-white",
+                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                leanFilter === "center" ? "bg-[#f0ede9] text-[#766f67]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               Center
             </button>
             <button
               type="button"
+              aria-pressed={leanFilter === "right"}
               onClick={() => setLeanFilter("right")}
               className={cn(
-                "rounded-md px-2 py-0.5 font-medium transition-colors",
-                leanFilter === "right" ? "bg-[var(--right-color)]/25 text-[#ff9991]" : "text-[var(--muted)] hover:text-white",
+                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                leanFilter === "right" ? "bg-[#fae9e5] text-[#a75d50]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               Right
@@ -139,27 +188,29 @@ export function ArticleList({
           {/* Analysis Only Toggle */}
           <button
             type="button"
+            aria-pressed={analysisOnly}
             onClick={() => setAnalysisOnly(!analysisOnly)}
             className={cn(
-              "flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+              "flex min-h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors",
               analysisOnly
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                : "border-[var(--card-border)] text-[var(--muted)] hover:text-white",
+                : "border-[var(--card-border)] text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]",
             )}
           >
-            <Sparkles className="size-3" />
-            <span>Analyzed only</span>
+            <FileSearch className="size-3" />
+            <span>With analysis</span>
           </button>
 
           {/* View Mode Toggle */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-[var(--card-border)] bg-black/30 p-1">
+          <div className="flex items-center gap-0.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-1">
             <button
               type="button"
               onClick={() => setViewMode("grid")}
               aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
               className={cn(
-                "rounded-md p-1 transition-colors",
-                viewMode === "grid" ? "bg-white/20 text-white" : "text-[var(--muted)] hover:text-white",
+                "inline-flex size-9 items-center justify-center rounded-md transition-colors",
+                viewMode === "grid" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               <Grid3X3 className="size-3.5" />
@@ -168,9 +219,10 @@ export function ArticleList({
               type="button"
               onClick={() => setViewMode("list")}
               aria-label="List view"
+              aria-pressed={viewMode === "list"}
               className={cn(
-                "rounded-md p-1 transition-colors",
-                viewMode === "list" ? "bg-white/20 text-white" : "text-[var(--muted)] hover:text-white",
+                "inline-flex size-9 items-center justify-center rounded-md transition-colors",
+                viewMode === "list" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               <List className="size-3.5" />
@@ -181,7 +233,7 @@ export function ArticleList({
 
       {/* Active Filter Banner */}
       {selectedEventFilter && (
-        <div className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2 text-xs border border-white/5">
+        <div className="flex items-center justify-between rounded-xl border border-[#c7e3e8] bg-[var(--accent-soft)] px-3.5 py-2 text-xs">
           <span className="text-[var(--muted)]">
             Showing articles clustered for active event
           </span>
@@ -197,7 +249,7 @@ export function ArticleList({
 
       {/* Articles Stream */}
       {filteredArticles.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[var(--card-border)] p-12 text-center">
+        <div className="rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card)] p-12 text-center">
           <Filter className="mx-auto size-8 text-[var(--muted)] opacity-50 mb-3" />
           <p className="text-sm font-medium text-[var(--foreground)]">No articles match your filters</p>
           <p className="mt-1 text-xs text-[var(--muted)]">Try relaxing your search terms or lean filter.</p>
@@ -219,6 +271,7 @@ export function ArticleList({
         <div className="grid gap-3.5 sm:grid-cols-2">
           {filteredArticles.map((article, i) => {
             const isSaved = savedArticleIds.includes(article.id);
+            const displayScore = article.baselineScore ?? 0;
 
             return (
               <motion.div
@@ -236,26 +289,35 @@ export function ArticleList({
                   <div>
                     {/* Header: Outlet badge, Published time, Bookmark */}
                     <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-[var(--accent)]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded-md border border-[var(--card-border)] bg-[var(--background)]">
+                          <Image
+                            src={getPublicationVisual(article.outletDomain).src}
+                            alt={getPublicationVisual(article.outletDomain).alt}
+                            fill
+                            sizes="64px"
+                            className="object-cover"
+                          />
+                        </div>
+                        <span className="min-w-0 truncate text-xs font-semibold text-[var(--accent)]">
                           {article.outletName}
                         </span>
                         <span
                           className={cn(
                             "rounded px-1.5 py-0.2 text-[10px] font-medium",
-                            article.baselineScore < -12
-                              ? "bg-blue-500/15 text-blue-300"
-                              : article.baselineScore > 12
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-slate-500/15 text-slate-300",
+                            displayScore < -12
+                              ? "bg-[#e7f0f7] text-[#3f6f99]"
+                              : displayScore > 12
+                                ? "bg-[#fae9e5] text-[#a75d50]"
+                                : "bg-[#f0ede9] text-[#766f67]",
                           )}
                         >
-                          {framingLabel(article.baselineScore)}
+                          <SpectrumBadge score={article.baselineScore} style={spectrumStyle} />
                         </span>
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] tabular-nums text-[var(--muted)]">
+                        <span suppressHydrationWarning className="text-[11px] tabular-nums text-[var(--muted)]">
                           {relativeTime(article.publishedAt)}
                         </span>
                         <button
@@ -265,10 +327,10 @@ export function ArticleList({
                             toggleSaveArticle(article.id);
                           }}
                           aria-label={isSaved ? "Remove from saved articles" : "Save article for offline reading"}
-                          className="rounded p-1 text-[var(--muted)] hover:bg-white/5 hover:text-white transition-colors"
+                          className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                         >
                           {isSaved ? (
-                            <BookmarkCheck className="size-3.5 text-emerald-400" />
+                            <BookmarkCheck className="size-3.5 text-[var(--success)]" />
                           ) : (
                             <Bookmark className="size-3.5" />
                           )}
@@ -286,7 +348,7 @@ export function ArticleList({
                     </button>
 
                     {/* Snippet */}
-                    {article.snippet && (
+                    {article.snippet && !compactView && (
                       <p className="mt-2 text-xs leading-relaxed text-[var(--muted)] line-clamp-2">
                         {article.snippet}
                       </p>
@@ -294,7 +356,7 @@ export function ArticleList({
                   </div>
 
                   {/* Footer: Metadata & Analysis Button */}
-                  <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/5 pt-3">
+                  <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--card-border)] pt-3">
                     <div className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
                       {article.author && (
                         <span className="truncate max-w-[110px]">{article.author}</span>
@@ -307,10 +369,10 @@ export function ArticleList({
                         variant="ghost"
                         size="sm"
                         onClick={() => setSelected(article)}
-                        className="h-7 gap-1 px-2 text-xs text-[var(--accent)] hover:bg-[var(--accent)]/10 hover:text-white"
+                        className="h-7 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
                       >
-                        <Sparkles className="size-3" />
-                        <span>Inspect Analysis</span>
+                        <FileSearch className="size-3" />
+                        <span>Read analysis</span>
                         <ArrowUpRight className="size-3" />
                       </Button>
                     ) : (
@@ -318,6 +380,16 @@ export function ArticleList({
                         Analysis pending
                       </Badge>
                     )}
+                    <a
+                      href={article.url}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                    >
+                      <span>Read original</span>
+                      <ArrowUpRight className="size-3" aria-hidden />
+                    </a>
                   </div>
                 </SpotlightCard>
               </motion.div>
@@ -326,61 +398,89 @@ export function ArticleList({
         </div>
       ) : (
         /* Compact List View */
-        <div className="divide-y divide-[var(--card-border)] rounded-2xl border border-[var(--card-border)] bg-white/[0.01]">
+        <div className="divide-y divide-[var(--card-border)] rounded-2xl border border-[var(--card-border)] bg-[var(--card)]">
           {filteredArticles.map((article) => {
             const isSaved = savedArticleIds.includes(article.id);
+            const displayScore = article.baselineScore ?? 0;
+            const publicationVisual = getPublicationVisual(article.outletDomain);
 
             return (
               <div
                 key={article.id}
                 onClick={() => article.analysis && setSelected(article)}
-                className="group flex cursor-pointer flex-col gap-2 p-4 transition-colors hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                className="group flex cursor-pointer flex-col gap-2 p-4 transition-colors hover:bg-[var(--accent-soft)]/45 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-semibold text-[var(--accent)]">{article.outletName}</span>
-                    <span className="text-[var(--muted)]">·</span>
-                    <span className="text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.2 text-[10px] font-medium",
-                        article.baselineScore < -12
-                          ? "bg-blue-500/15 text-blue-300"
-                          : article.baselineScore > 12
-                            ? "bg-rose-500/15 text-rose-300"
-                            : "bg-slate-500/15 text-slate-300",
-                      )}
-                    >
-                      {framingLabel(article.baselineScore)}
-                    </span>
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="relative mt-0.5 h-12 w-24 shrink-0 overflow-hidden rounded-md border border-[var(--card-border)] bg-[var(--background)] sm:h-14 sm:w-28">
+                    <Image
+                      src={publicationVisual.src}
+                      alt={publicationVisual.alt}
+                      fill
+                      sizes="112px"
+                      className="object-cover"
+                    />
                   </div>
-                  <p className="mt-1 font-medium text-sm text-[var(--foreground)] group-hover:text-[var(--accent)] transition-colors">
-                    {article.title}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-[var(--accent)]">{article.outletName}</span>
+                      <span className="text-[var(--muted)]">·</span>
+                      <span suppressHydrationWarning className="text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
+                      <span
+                        className={cn(
+                          "rounded px-1.5 py-0.2 text-[10px] font-medium",
+                          displayScore < -12
+                            ? "bg-[#e7f0f7] text-[#3f6f99]"
+                            : displayScore > 12
+                              ? "bg-[#fae9e5] text-[#a75d50]"
+                              : "bg-[#f0ede9] text-[#766f67]",
+                        )}
+                      >
+                        <SpectrumBadge score={article.baselineScore} style={spectrumStyle} />
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => article.analysis && setSelected(article)}
+                      className="mt-1 block text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--card)]"
+                    >
+                      {article.title}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex shrink-0 items-center gap-3">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleSaveArticle(article.id);
                     }}
-                    className="p-1 text-[var(--muted)] hover:text-white"
+                    aria-label={isSaved ? "Remove from saved articles" : "Save article for offline reading"}
+                    className="inline-flex size-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                   >
-                    {isSaved ? <BookmarkCheck className="size-4 text-emerald-400" /> : <Bookmark className="size-4" />}
+                    {isSaved ? <BookmarkCheck className="size-4 text-[var(--success)]" /> : <Bookmark className="size-4" />}
                   </button>
                   {article.analysis ? (
                     <Badge variant="default" className="gap-1 text-xs">
-                      <Sparkles className="size-3" />
-                      Analysis ready
+                      <FileSearch className="size-3" />
+                      Read analysis
                     </Badge>
                   ) : (
                     <Badge variant="outline" className="text-xs">
                       Pending
                     </Badge>
                   )}
-                  <ArrowUpRight className="size-4 text-[var(--muted)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]" />
+                  <a
+                    href={article.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    onClick={(event) => event.stopPropagation()}
+                    className="inline-flex size-10 items-center justify-center rounded-lg text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                    aria-label={`Read original article: ${article.title}`}
+                    title="Read original article"
+                  >
+                    <ArrowUpRight className="size-4" aria-hidden />
+                  </a>
                 </div>
               </div>
             );

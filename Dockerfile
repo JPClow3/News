@@ -1,9 +1,9 @@
 # ── Build stage: install deps and build the Next.js app ────────────────
-FROM node:22-alpine AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
-# Enable libc compatibility and corepack for pnpm
-RUN apk add --no-cache libc6-compat
+# Enable corepack for pnpm. The Debian base is required by Cloudflare's
+# glibc-linked workerd binary, which cannot run reliably on Alpine/musl.
 RUN corepack enable
 
 # Install workspace dependencies from the lockfile
@@ -11,6 +11,10 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/db/package.json packages/db/
+COPY packages/analysis/package.json packages/analysis/
+COPY packages/briefing/package.json packages/briefing/
+COPY packages/clustering/package.json packages/clustering/
+COPY packages/ingestion/package.json packages/ingestion/
 COPY tooling/tsconfig/package.json tooling/tsconfig/
 RUN pnpm install --frozen-lockfile
 
@@ -20,7 +24,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @news/web build
 
 # ── Runtime stage: minimal image running the Next.js server ───────────
-FROM node:22-alpine AS runner
+FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -28,7 +32,9 @@ ENV NODE_ENV=production \
     HOSTNAME="0.0.0.0"
 
 # Install tools needed for health checks and corepack
-RUN apk add --no-cache libc6-compat wget curl
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl wget \
+  && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 
 # Copy workspace configuration and dependencies

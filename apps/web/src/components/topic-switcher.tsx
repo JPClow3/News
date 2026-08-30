@@ -3,9 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
-import { getAllTopics } from "@/lib/mock-data";
 import { useUserStore } from "@/lib/user-store";
+import { useTopicCatalog } from "@/lib/topic-catalog";
 import { cn } from "@/lib/utils";
+import { TopicIcon } from "./topic-icon";
 
 export function TopicSwitcher({
   currentSlug,
@@ -14,14 +15,14 @@ export function TopicSwitcher({
   currentSlug: string;
   onOpenExplore?: () => void;
 }) {
-  const allTopics = getAllTopics();
+  const allTopics = useTopicCatalog();
   const { followedSlugs } = useUserStore();
 
   const followedTopics = allTopics.filter((t) => followedSlugs.includes(t.slug));
   const displayTopics = followedTopics.length > 0 ? followedTopics : allTopics;
 
   return (
-    <div className="flex items-center gap-2 overflow-x-auto py-2 scrollbar-none">
+    <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
       {displayTopics.map((topic) => {
         const isActive = topic.slug === currentSlug;
         const newDeltasCount = topic.deltas.filter((d) => d.direction === "new" || d.direction === "up").length;
@@ -31,21 +32,21 @@ export function TopicSwitcher({
             key={topic.slug}
             href={`/topic/${topic.slug}`}
             className={cn(
-              "group flex items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap",
+              "group flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap",
               isActive
-                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-white shadow-sm ring-1 ring-[var(--accent)]/50"
-                : "border-[var(--card-border)] bg-white/[0.02] text-[var(--muted)] hover:border-white/20 hover:bg-white/[0.05] hover:text-white",
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] shadow-sm"
+                : "border-[var(--card-border)] bg-white/50 text-[var(--muted)] hover:border-[#b8d7df] hover:bg-white hover:text-[var(--foreground)]",
             )}
           >
-            <span className="text-sm" aria-hidden>{topic.icon}</span>
+            <TopicIcon slug={topic.slug} icon={topic.icon} className="size-3.5 shrink-0" />
             <span className="font-medium">{topic.displayName}</span>
             {newDeltasCount > 0 && (
               <span
                 className={cn(
                   "rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums",
                   isActive
-                    ? "bg-[var(--accent)] text-white"
-                    : "bg-amber-400/20 text-amber-300 group-hover:bg-amber-400/30",
+                    ? "bg-[var(--accent-deep)] text-white"
+                    : "bg-[#fbf0dd] text-[var(--warning)] group-hover:bg-[#f6e5c5]",
                 )}
               >
                 {newDeltasCount}
@@ -59,7 +60,7 @@ export function TopicSwitcher({
         <button
           type="button"
           onClick={onOpenExplore}
-          className="flex items-center gap-1.5 rounded-xl border border-dashed border-[var(--card-border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] hover:border-[var(--accent)]/50 hover:bg-white/[0.03] hover:text-white transition-all whitespace-nowrap"
+          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--card-border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition-all whitespace-nowrap hover:border-[var(--accent)]/50 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
         >
           <Plus className="size-3.5" />
           <span>Explore Topics</span>

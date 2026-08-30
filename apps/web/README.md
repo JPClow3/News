@@ -1,4 +1,4 @@
-# @news/web
+# @news/web — Signal Ledger web app
 
 > Next.js 15 Progressive Web Application (PWA) deployed to Cloudflare Workers via OpenNext.
 
@@ -16,11 +16,11 @@
 apps/web/
 ├── src/
 │   ├── app/                   # App Router pages and API routes
-│   │   ├── api/health/        # Edge healthcheck endpoint (/api/health)
+│   │   ├── api/health/        # Liveness and database readiness endpoints
 │   │   ├── globals.css        # Tailwind CSS styles
 │   │   ├── layout.tsx         # Root HTML layout and metadata
 │   │   ├── manifest.ts        # PWA Web App Manifest
-│   │   ├── page.tsx           # Topic Intelligence dashboard view
+│   │   ├── page.tsx           # Signal Ledger briefing view
 │   │   └── sw.ts              # Serwist service worker source
 │   ├── components/            # UI components and analysis sheets
 │   │   ├── analysis-sheet.tsx # 4-panel article bias analysis drawer
@@ -28,11 +28,15 @@ apps/web/
 │   │   ├── deltas-list.tsx    # Directional change cards
 │   │   ├── events-table.tsx   # Major clustered developments table
 │   │   └── topic-hero.tsx     # Topic summary banner
-│   └── lib/                   # Utility helpers and mock data
+│   └── lib/                   # Utility helpers, mock fallback, and server loaders
 ├── wrangler.jsonc             # Cloudflare Workers configuration
 ├── open-next.config.ts        # OpenNext adapter options
 └── package.json
 ```
+
+The user-facing product is **Signal Ledger**. See the repository [brand
+guidelines](../../docs/brand-guidelines.md) for the approved name, logo assets,
+palette, typography, and writing style.
 
 ## Commands
 
@@ -55,3 +59,15 @@ pnpm deploy:cf --env staging
 # Deploy to Cloudflare Workers (Production)
 pnpm deploy:cf
 ```
+
+When `DATABASE_URL` is configured, `/` and `/topic/[slug]` load recent articles
+and outlet baselines from Postgres during the request. Without it, the local
+demo intentionally uses the fixture data in `src/lib/mock-data.ts`. The live
+article feed currently reports briefing and analysis as pending until the
+clustering, analysis, and briefing workers are implemented.
+
+Health endpoints:
+
+- `/api/health` — cheap liveness check.
+- `/api/health/ready` — returns `503` until the configured database answers a
+  probe.

@@ -3,7 +3,6 @@
  * the cron handler in `src/app/api/cron/ingest/route.ts` and the
  * `scheduled()` export from OpenNext's worker entry.
  */
-import "server-only";
 import {
   createDatabaseAdapter,
   createDefaultFetcher,
@@ -16,12 +15,19 @@ import { createR2SnapshotStore } from "@news/ingestion/snapshot";
 export type WorkerBindings = {
   DATABASE_URL?: string;
   OPENAI_API_KEY?: string;
+  CRON_SECRET?: string;
   SNAPSHOT_BUCKET?: R2Bucket;
-  LLM_API_KEY?: string;
+  ALLOW_IN_MEMORY_SNAPSHOT?: boolean;
+  ALLOW_STUB_EMBEDDER?: boolean;
 };
+
+function configurationError(code: string, message: string): Error & { code: string } {
+  return Object.assign(new Error(message), { code });
+}
 
 export async function runIngest(
   bindings: WorkerBindings,
+  topicSlug?: string,
 ): Promise<IngestResult[]> {
   const url = bindings.DATABASE_URL ?? process.env.DATABASE_URL;
   if (!url) {
@@ -37,27 +43,48 @@ export async function runIngest(
   const fetcher = createDefaultFetcher();
 
   const apiKey = bindings.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "";
+  if (!apiKey && !bindings.ALLOW_STUB_EMBEDDER) {
+    throw configurationError("OPENAI_API_KEY_MISSING", "OPENAI_API_KEY is not configured");
+  }
   const embedder = apiKey
     ? createOpenAIEmbedder({ apiKey })
-    // Fall back to a stub when no key is configured — useful for local dev
-    // and smoke tests. The pipeline still runs end-to-end; the resulting
-    // embeddings just aren't useful for clustering.
-    : (await import("@news/ingestion/embeddings")).createStubEmbedder();
+    : bindings.ALLOW_STUB_EMBEDDER
+      ? (await import("@news/ingestion/embeddings")).createStubEmbedder()
+      : {
+          async embed() {
+            throw new Error("OPENAI_API_KEY is not configured");
+          },
+          async embedBatch() {
+            throw new Error("OPENAI_API_KEY is not configured");
+          },
+        };
 
   let snapshotStore: ReturnType<typeof createR2SnapshotStore> | undefined;
   if (bindings.SNAPSHOT_BUCKET) {
     snapshotStore = createR2SnapshotStore(bindings.SNAPSHOT_BUCKET);
-  } else {
+  } else if (bindings.ALLOW_IN_MEMORY_SNAPSHOT) {
     snapshotStore = (await import("@news/ingestion/snapshot")).InMemorySnapshotStore
       ? new (await import("@news/ingestion/snapshot")).InMemorySnapshotStore()
       : undefined;
   }
   if (!snapshotStore) {
-    throw new Error("Failed to construct snapshot store");
+    throw configurationError("SNAPSHOT_BUCKET_MISSING", "SNAPSHOT_BUCKET is not configured");
   }
 
+  const selectedTopics = topicSlug
+    ? (await ingestDb.listActiveTopics()).filter((topic) => topic.slug === topicSlug)
+    : null;
+  if (topicSlug && selectedTopics?.length === 0) {
+    const error = new Error(`Unknown active topic: ${topicSlug}`);
+    (error as Error & { code?: string }).code = "TOPIC_NOT_FOUND";
+    throw error;
+  }
+
+  const pipelineDb = selectedTopics
+    ? { ...ingestDb, listActiveTopics: async () => selectedTopics }
+    : ingestDb;
   const result = await runIngestForAllTopics({
-    db: ingestDb,
+    db: pipelineDb,
     fetcher,
     embedder,
     snapshotStore,

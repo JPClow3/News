@@ -35,6 +35,8 @@ export function canonicalizeUrl(rawUrl: string): string | null {
     return null;
   }
 
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+
   u.hostname = u.hostname.toLowerCase();
 
   // Drop default ports.

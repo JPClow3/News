@@ -110,7 +110,16 @@ export const SEED_TOPICS = [
         "https://rss.nytimes.com/services/xml/rss/nyt/Europe.xml",
         "https://www.theguardian.com/world/ukraine/rss",
         "https://www.aljazeera.com/xml/rss/all.xml",
-        "https://feeds.reuters.com/Reuters/worldNews",
+        "https://www.france24.com/en/rss",
+        "https://rss.dw.com/xml/rss-en-all",
+      ],
+      rssSources: [
+        {
+          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(ukraine%20OR%20russia%20OR%20zelensky%20OR%20putin)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          keywordFilter: false,
+          fetchTimeoutMs: 45000,
+          fetchMaxAttempts: 1,
+        },
       ],
       keywords: [
         "ukraine",
@@ -137,6 +146,17 @@ export const SEED_TOPICS = [
         "https://www.theverge.com/rss/index.xml",
         "https://feeds.arstechnica.com/arstechnica/index",
         "https://www.technologyreview.com/feed/",
+        "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "https://www.theguardian.com/technology/artificialintelligenceai/rss",
+        "https://techcrunch.com/feed/",
+      ],
+      rssSources: [
+        {
+          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(%22artificial%20intelligence%22%20OR%20%22AI%20Act%22%20OR%20OpenAI%20OR%20Anthropic%20OR%20%22frontier%20model%22)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          keywordFilter: false,
+          fetchTimeoutMs: 45000,
+          fetchMaxAttempts: 1,
+        },
       ],
       keywords: [
         "openai",
@@ -157,7 +177,17 @@ export const SEED_TOPICS = [
     query: {
       rssFeeds: [
         "https://www.theguardian.com/environment/climate-crisis/rss",
-        "https://www.reuters.com/society/environment/rss",
+        "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+        "https://rss.dw.com/xml/rss-en-science",
+        "https://www.france24.com/en/environment/rss",
+      ],
+      rssSources: [
+        {
+          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(%22climate%20change%22%20OR%20%22renewable%20energy%22%20OR%20emissions%20OR%20solar%20OR%20wind)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          keywordFilter: false,
+          fetchTimeoutMs: 45000,
+          fetchMaxAttempts: 1,
+        },
       ],
       keywords: [
         "renewable energy",

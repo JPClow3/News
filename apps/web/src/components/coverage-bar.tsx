@@ -32,7 +32,7 @@ export function CoverageBar({
       role="img"
       aria-label={`Coverage: ${coverage.left}% left, ${coverage.center}% center, ${coverage.right}% right`}
     >
-      <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/5">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--background)]">
         {segments
           .filter((s) => s.pct > 0)
           .map((s, i) => (

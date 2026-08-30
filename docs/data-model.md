@@ -11,6 +11,8 @@ topics ──< articles ──< analyses (versioned)
 topics ──< events ──< event_articles >── articles
 outlets ──< articles        outlets ── outlet_baselines
 articles ── embeddings (pgvector)
+feed_cache ── feed validators and fetch outcomes
+topics ──< ingest_runs (per-topic audit)
 ```
 
 ## Tables
@@ -72,8 +74,28 @@ articles ── embeddings (pgvector)
 | published_at | timestamptz | from source |
 | fetched_at | timestamptz | |
 | snapshot_key | text | R2 object key of raw content |
+| excerpt | text | cleaned scrape excerpt used by the live feed and embeddings |
 | word_count | integer | |
 | dedupe_of | uuid FK→articles | syndication pointer, nullable |
+
+**feed_cache** — one row per configured RSS/Atom URL, retaining `etag`,
+`last_modified`, `checked_at`, `last_status`, and a bounded `last_error` so
+unchanged feeds can return `304 Not Modified` without being downloaded again.
+
+**ingest_runs** — one durable row per topic execution. A row starts as
+`running`, is finalized as `ok`, `partial`, or `failed`, and retains numeric
+counters plus bounded error messages. A stale `running` row identifies an
+interrupted run for operational retry/alerting.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| topic_id | uuid FK→topics | |
+| started_at | timestamptz | |
+| finished_at | timestamptz | nullable for interrupted runs |
+| status | enum(`running`,`ok`,`partial`,`failed`) | |
+| metrics | jsonb | numeric ingest counters |
+| errors | jsonb | bounded error strings |
 
 **article_embeddings** (pgvector)
 

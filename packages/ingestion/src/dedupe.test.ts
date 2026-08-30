@@ -27,6 +27,10 @@ describe("canonicalizeUrl", () => {
   it("returns null for malformed input", () => {
     expect(canonicalizeUrl("not a url")).toBeNull();
   });
+
+  it("rejects non-web protocols", () => {
+    expect(canonicalizeUrl("javascript:alert(1)")).toBeNull();
+  });
 });
 
 describe("titleJaccard", () => {

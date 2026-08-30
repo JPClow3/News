@@ -23,7 +23,7 @@ export function SettingsDialog({
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-300">
+                <span className="flex size-7 items-center justify-center rounded-lg bg-[#fbf3e6] text-[var(--warning)]">
                   <Settings className="size-4" />
                 </span>
                 <Dialog.Title className="text-lg font-bold text-[var(--foreground)]">
@@ -35,7 +35,7 @@ export function SettingsDialog({
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-white">
+              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]">
                 <X className="size-4" />
               </button>
             </Dialog.Close>
@@ -43,7 +43,7 @@ export function SettingsDialog({
 
           <div className="mt-6 space-y-5 text-sm">
             {/* Reading Density */}
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
               <div>
                 <p className="font-medium text-[var(--foreground)]">Compact Reading View</p>
                 <p className="text-xs text-[var(--muted)]">Display headlines in a denser list format</p>
@@ -52,12 +52,12 @@ export function SettingsDialog({
                 type="checkbox"
                 checked={preferences.compactView}
                 onChange={(e) => updatePreferences({ compactView: e.target.checked })}
-                className="size-4 rounded border-[var(--card-border)] bg-black/40 text-[var(--accent)] accent-[var(--accent)]"
+                className="size-4 rounded border-[var(--card-border)] bg-[var(--background)] text-[var(--accent)] accent-[var(--accent)]"
               />
             </div>
 
             {/* Bias Spectrum Style */}
-            <div className="space-y-2 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+            <div className="space-y-2 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
               <p className="font-medium text-[var(--foreground)]">Bias Spectrum Visualization</p>
               <p className="text-xs text-[var(--muted)]">Choose how political framing indicators are rendered</p>
               <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
@@ -68,8 +68,8 @@ export function SettingsDialog({
                     onClick={() => updatePreferences({ spectrumStyle: style })}
                     className={`rounded-lg border p-2 capitalize transition-all ${
                       preferences.spectrumStyle === style
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-white font-medium"
-                        : "border-[var(--card-border)] bg-white/[0.01] text-[var(--muted)] hover:text-white"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] font-medium"
+                        : "border-[var(--card-border)] bg-[var(--card)] text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                     }`}
                   >
                     {style}
@@ -78,8 +78,22 @@ export function SettingsDialog({
               </div>
             </div>
 
+            {/* Audio Playback */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Auto-play audio briefing</p>
+                <p className="text-xs text-[var(--muted)]">Start the available briefing player when a topic opens</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={preferences.autoPlayAudio}
+                onChange={(e) => updatePreferences({ autoPlayAudio: e.target.checked })}
+                className="size-4 rounded border-[var(--card-border)] bg-[var(--background)] text-[var(--accent)] accent-[var(--accent)]"
+              />
+            </div>
+
             {/* Offline Cache & Service Worker */}
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-white/[0.015] p-3.5">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
               <div>
                 <p className="font-medium text-[var(--foreground)]">Offline Background Sync</p>
                 <p className="text-xs text-[var(--muted)]">Cache followed briefings for offline reading</p>
@@ -88,12 +102,12 @@ export function SettingsDialog({
                 type="checkbox"
                 checked={preferences.offlineEnabled}
                 onChange={(e) => updatePreferences({ offlineEnabled: e.target.checked })}
-                className="size-4 rounded border-[var(--card-border)] bg-black/40 text-[var(--accent)] accent-[var(--accent)]"
+                className="size-4 rounded border-[var(--card-border)] bg-[var(--background)] text-[var(--accent)] accent-[var(--accent)]"
               />
             </div>
 
             {/* Reset All Data */}
-            <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.03] p-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[#efd0cc] bg-[#fbefed] p-3.5">
               <div>
                 <p className="text-xs font-semibold text-rose-300">Reset Local State</p>
                 <p className="text-[11px] text-[var(--muted)]">Clear all followed topics and bookmarked articles</p>
@@ -107,7 +121,7 @@ export function SettingsDialog({
                     onOpenChange(false);
                   }
                 }}
-                className="h-7 text-xs text-rose-400 border-rose-500/30 hover:bg-rose-500/10"
+                className="h-7 border-[#efd0cc] text-xs text-[var(--danger)] hover:bg-[#f7e2df]"
               >
                 Reset Data
               </Button>

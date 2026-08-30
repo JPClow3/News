@@ -37,7 +37,7 @@ function SheetContent({
       <SheetOverlay />
       <SheetPrimitive.Content
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-[var(--card)] shadow-2xl focus:outline-none",
+        "fixed z-50 flex flex-col gap-4 border-[var(--card-border)] bg-[var(--card)] shadow-2xl focus:outline-none",
           side === "right" &&
             "inset-y-0 right-0 h-full w-[min(94vw,520px)] border-l border-[var(--card-border)]",
           side === "bottom" &&
@@ -56,7 +56,7 @@ function SheetContent({
       >
         {children}
         <SheetPrimitive.Close
-          className="absolute right-4 top-4 rounded-md p-1.5 text-[var(--muted)] transition-colors hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+          className="absolute right-4 top-4 rounded-md p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
           aria-label="Close"
         >
           <X className="size-4" />
