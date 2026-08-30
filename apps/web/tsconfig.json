@@ -12,6 +12,9 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "jsx": "preserve",
+    "types": [
+      "@cloudflare/workers-types"
+    ],
     "paths": {
       "@/*": [
         "./src/*"
