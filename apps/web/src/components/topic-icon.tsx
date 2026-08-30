@@ -1,6 +1,4 @@
 import {
-  Bot,
-  Cpu,
   Dna,
   Flag,
   FlaskConical,
@@ -8,18 +6,20 @@ import {
   Landmark,
   Leaf,
   Laptop,
-  Rocket,
+  Microchip,
+  Orbit,
   Satellite,
+  ScrollText,
   Ship,
-  Sparkles,
-  Zap,
+  CirclePlus,
+  SunMedium,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, LucideIcon> = {
-  bot: Bot,
-  cpu: Cpu,
+  bot: ScrollText,
+  cpu: Microchip,
   dna: Dna,
   flag: Flag,
   "flask-conical": FlaskConical,
@@ -27,11 +27,11 @@ const ICONS: Record<string, LucideIcon> = {
   landmark: Landmark,
   leaf: Leaf,
   laptop: Laptop,
-  rocket: Rocket,
+  rocket: Orbit,
   satellite: Satellite,
   ship: Ship,
-  sparkles: Sparkles,
-  zap: Zap,
+  sparkles: CirclePlus,
+  zap: SunMedium,
 };
 
 const TOPIC_ICONS: Record<string, keyof typeof ICONS> = {
@@ -65,10 +65,10 @@ export const TOPIC_ICON_OPTIONS: Array<{
   Icon: LucideIcon;
 }> = [
   { value: "globe-2", label: "Global", Icon: Globe2 },
-  { value: "bot", label: "Technology", Icon: Bot },
-  { value: "zap", label: "Energy", Icon: Zap },
-  { value: "cpu", label: "Systems", Icon: Cpu },
-  { value: "rocket", label: "Space", Icon: Rocket },
+  { value: "bot", label: "Regulation", Icon: ScrollText },
+  { value: "zap", label: "Energy", Icon: SunMedium },
+  { value: "cpu", label: "Systems", Icon: Microchip },
+  { value: "rocket", label: "Space", Icon: Orbit },
   { value: "dna", label: "Biology", Icon: Dna },
   { value: "flag", label: "Geopolitics", Icon: Flag },
   { value: "landmark", label: "Institutions", Icon: Landmark },
@@ -93,5 +93,5 @@ export function TopicIcon({
     "globe-2";
   const Icon = ICONS[iconKey] ?? Globe2;
 
-  return <Icon className={cn("size-4", className)} aria-hidden />;
+  return <Icon className={cn("size-4 shrink-0 stroke-[1.8]", className)} aria-hidden />;
 }

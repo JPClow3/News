@@ -175,7 +175,7 @@ export function AnalysisSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right">
         <SheetHeader>
-          <div className="flex items-center justify-between pr-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
             <Badge variant="default" className="text-[10px]">
               Multi-Dimensional Analysis
             </Badge>
@@ -192,12 +192,12 @@ export function AnalysisSheet({
             </div>
           </div>
 
-          <h2 className="mt-1 pr-6 text-lg font-semibold leading-snug text-[var(--foreground)]">
+          <h2 className="mt-1 break-words pr-6 text-lg font-semibold leading-snug text-[var(--foreground)]">
             {articleTitle}
           </h2>
 
-          <div className="mt-1 flex items-center gap-2 text-xs text-[var(--muted)]">
-            <span className="font-medium text-[var(--accent)]">{baseline.outletName}</span>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words text-xs text-[var(--muted)]">
+            <span className="max-w-full font-medium text-[var(--accent-deep)]">{baseline.outletName}</span>
             <span>·</span>
             <span>model {analysis.modelId}</span>
             <span>·</span>

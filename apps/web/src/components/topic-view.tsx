@@ -28,7 +28,7 @@ function Section({
   return (
     <section className={`mt-10 ${className ?? ""}`}>
       <div className="ledger-rule flex items-center gap-3 pl-10">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent-deep)]">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--accent-deep)]">
           {title}
         </h2>
         <span className="h-px flex-1 bg-[var(--card-border)]" />
@@ -73,7 +73,7 @@ export function TopicView({
   }, [isLoaded, topic, articles, preferences.offlineEnabled]);
 
   return (
-    <main className="mx-auto max-w-[1400px] px-4 pb-24 pt-5 sm:px-6 sm:pt-8">
+    <main aria-busy={isRefreshing} className="mx-auto max-w-[1400px] px-4 pb-32 pt-5 sm:px-6 sm:pb-24 sm:pt-8">
       {/* Top Topic Switcher Carousel */}
       <div className="mb-7 border-b border-[var(--card-border)] pb-3">
         <TopicSwitcher

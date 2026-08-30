@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeArticle, validateAnalysis } from "./index";
+import { analyzeArticle, createOpenAIAnalysisProvider, validateAnalysis } from "./index";
 
 const valid = {
   articleId: "00000000-0000-4000-8000-000000000001",
@@ -30,5 +30,55 @@ describe("analysis contract", () => {
       async () => valid,
     );
     expect(result).toMatchObject({ version: 2, modelId: "model-v2", promptVersion: "prompt-v2" });
+  });
+
+  it("uses JSON mode and parses the provider response", async () => {
+    let requestBody: { response_format?: unknown; messages?: Array<{ content?: string }> } | undefined;
+    const provider = createOpenAIAnalysisProvider({
+      apiKey: "sk-test",
+      fetchImpl: async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as typeof requestBody;
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(valid) } }] }), { status: 200 });
+      },
+    });
+
+    await expect(provider({
+      articleId: valid.articleId,
+      articleText: "Publisher evidence",
+      modelId: "test-model",
+      promptVersion: "prompt-v1",
+      sourceContext: "OpenAI (first_party)",
+      comparisonContext: "[peer-id] Another outlet: A related report",
+    })).resolves.toMatchObject({ framingScore: 10 });
+    expect(requestBody?.response_format).toEqual({ type: "json_object" });
+    expect(requestBody?.messages?.[1]?.content).toContain("Publisher evidence");
+    expect(requestBody?.messages?.[1]?.content).toContain("SOURCE PROVENANCE (metadata, not proof): OpenAI (first_party)");
+    expect(requestBody?.messages?.[1]?.content).toContain("Another outlet: A related report");
+  });
+
+  it("reports retry and success attempts while honoring Retry-After", async () => {
+    const attempts: Array<{ status: string; attempt: number; backoffMs: number; articleId?: string }> = [];
+    let calls = 0;
+    const provider = createOpenAIAnalysisProvider({
+      apiKey: "sk-test",
+      maxAttempts: 2,
+      onAttempt: (event) => { attempts.push(event); },
+      fetchImpl: async () => {
+        calls += 1;
+        if (calls === 1) return new Response("busy", { status: 429, headers: { "retry-after": "0" } });
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(valid) } }] }), { status: 200 });
+      },
+    });
+
+    await expect(provider({
+      articleId: valid.articleId,
+      articleText: "Publisher evidence",
+      modelId: "test-model",
+      promptVersion: "prompt-v1",
+    })).resolves.toMatchObject({ framingScore: 10 });
+    expect(attempts).toEqual([
+      { status: "retrying", attempt: 1, backoffMs: 0, articleId: valid.articleId, httpStatus: 429, errorMessage: "OpenAI analysis 429: busy", durationMs: expect.any(Number) },
+      { status: "succeeded", attempt: 2, backoffMs: 0, articleId: valid.articleId, httpStatus: 200, durationMs: expect.any(Number) },
+    ]);
   });
 });

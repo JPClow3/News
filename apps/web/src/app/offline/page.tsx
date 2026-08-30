@@ -13,7 +13,7 @@ export default function OfflinePage() {
     .filter((article): article is NonNullable<typeof article> => Boolean(article));
 
   return (
-    <main className="mx-auto max-w-4xl px-4 pb-24 pt-12 sm:px-6 sm:pt-16">
+    <main className="mx-auto max-w-4xl px-4 pb-32 pt-12 sm:px-6 sm:pb-24 sm:pt-16">
       <div className="mx-auto max-w-2xl text-center">
         <div className="mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl bg-[#fbf3e6] text-[var(--warning)] shadow-sm">
           <WifiOff className="size-7" />

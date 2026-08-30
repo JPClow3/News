@@ -59,6 +59,31 @@ describe("createOpenAIEmbedder", () => {
       authorization: "Bearer sk-test",
     });
   });
+
+  it("retries rate limits and preserves batch cardinality", async () => {
+    let calls = 0;
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      calls += 1;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      if (calls === 1) {
+        return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      }
+      const body = JSON.parse(String(init?.body)) as { input: string[] };
+      return new Response(
+        JSON.stringify({ data: body.input.map(() => ({ embedding: [0.1, 0.2] })) }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const embedder = createOpenAIEmbedder({
+      apiKey: "sk-test",
+      fetchImpl: fakeFetch,
+      timeoutMs: 100,
+      maxAttempts: 2,
+    });
+    await expect(embedder.embedBatch(["one", "two"])).resolves.toEqual([[0.1, 0.2], [0.1, 0.2]]);
+    expect(calls).toBe(2);
+  });
 });
 
 describe("module constants", () => {

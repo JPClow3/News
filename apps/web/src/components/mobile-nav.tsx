@@ -28,21 +28,21 @@ export function MobileNav({
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--card-border)] bg-[var(--card)]/95 px-2 py-1.5 shadow-[0_-8px_24px_rgba(56,66,72,0.08)] backdrop-blur-lg sm:hidden"
+      className="mobile-nav-safe-area fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-strong)] bg-[var(--card)]/96 px-2 py-2 shadow-[0_-8px_24px_rgba(56,66,72,0.08)] backdrop-blur-lg sm:hidden"
       aria-label="Mobile Navigation"
     >
-      <div className="flex items-center justify-around">
+      <div className="mx-auto flex max-w-md items-stretch justify-between gap-1">
         {/* Home / Topics */}
         <Link
           href="/"
           className={cn(
-            "flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium transition-colors",
+            "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors",
             pathname === "/" || pathname.startsWith("/topic")
-              ? "text-[var(--accent)]"
+              ? "bg-[var(--accent-soft)] text-[var(--accent-deep)]"
               : "text-[var(--muted)] hover:text-[var(--foreground)]",
           )}
         >
-          <BrandMark className="size-4" />
+          <BrandMark className="size-[18px]" />
           <span>Briefings</span>
         </Link>
 
@@ -50,7 +50,7 @@ export function MobileNav({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
+          className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
         >
           <Search className="size-4" />
           <span>Search</span>
@@ -60,7 +60,7 @@ export function MobileNav({
         <button
           type="button"
           onClick={onOpenExplore}
-          className="flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
+          className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
         >
           <Compass className="size-4" />
           <span>Explore</span>
@@ -70,8 +70,8 @@ export function MobileNav({
         <Link
           href="/outlets"
           className={cn(
-            "flex flex-col items-center gap-0.5 py-1 px-3 text-[10px] font-medium transition-colors",
-            pathname === "/outlets" ? "text-[var(--accent-deep)]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
+            "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors",
+            pathname === "/outlets" ? "bg-[var(--accent-soft)] text-[var(--accent-deep)]" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
           )}
         >
           <Scale className="size-4" />
@@ -82,7 +82,7 @@ export function MobileNav({
         <button
           type="button"
           onClick={onOpenFollowing}
-          className="relative flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
+          className="relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
         >
           <Heart className="size-4" />
           <span>Following</span>

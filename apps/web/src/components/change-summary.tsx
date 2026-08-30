@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, ArrowRight, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowRight, CirclePlus } from "lucide-react";
 import type { MockArticle, RichDelta } from "@/lib/mock-data";
 import { DeltaDetailModal } from "./delta-detail-modal";
 import { cn } from "@/lib/utils";
@@ -25,7 +25,7 @@ const DIRECTION_STYLE = {
   new: {
     label: "New",
     className: "text-[var(--warning)]",
-    Icon: Sparkles,
+    Icon: CirclePlus,
   },
 } as const;
 

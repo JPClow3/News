@@ -1,5 +1,27 @@
 import { z } from "zod";
 
+/* ── Source provenance ─────────────────────────────────────────── */
+
+/**
+ * Describes how an article entered the evidence stream. This is provenance,
+ * not a truth or reliability score: a first-party announcement and an
+ * independent publisher report can both be useful while serving different
+ * evidentiary roles in a briefing.
+ */
+export const SOURCE_KIND_VALUES = [
+  "publisher",
+  "first_party",
+  "research",
+  "government",
+  "wire",
+  "aggregator",
+  "social",
+  "unknown",
+] as const;
+
+export const sourceKindSchema = z.enum(SOURCE_KIND_VALUES);
+export type SourceKind = z.infer<typeof sourceKindSchema>;
+
 /* ── Framing axis ─────────────────────────────────────────────── */
 
 export const FRAMING_MIN = -100;

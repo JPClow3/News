@@ -2,8 +2,23 @@
 
 This is the source policy for the first gathering pass. It separates primary
 publisher feeds from discovery signals and from APIs that require an account.
-The URLs below were checked on 2026-08-29; feed availability and provider terms
+The URLs below were checked on 2026-08-30; feed availability and provider terms
 can change, so the ingest run itself remains the final health signal.
+Run `pnpm audit:feeds` from the repository root to repeat the bounded audit;
+it exits non-zero when any configured primary or fallback URL cannot be parsed.
+The machine-readable output separates transport/parse health (`healthy`) from
+topic-relevant freshness inside the default 72-hour collection window (`fresh`), reports
+per-topic recent-item totals, and lists valid-but-stale endpoints under
+`staleSources`. Use `pnpm audit:feeds -- --max-age-hours 168` when auditing a
+slower-moving topic; the live ingest window remains topic-configured.
+It also exits non-zero when an entire configured topic has no fresh source in
+the selected window, while individual stale endpoints remain non-fatal when a
+fresh alternate covers the topic. Those topic-level failures are listed under
+`freshnessFailures`.
+The same command runs every six hours in
+`.github/workflows/source-audit.yml`; each run keeps its JSON report as a
+short-lived workflow artifact so source drift is visible even when no code is
+being deployed.
 
 ## Default publisher RSS/Atom sources
 
@@ -13,6 +28,13 @@ publisher's own story URL and can be fetched without an API key:
 | Coverage | Feed |
 |---|---|
 | BBC world/europe | `https://feeds.bbci.co.uk/news/world/rss.xml` and `https://feeds.bbci.co.uk/news/world/europe/rss.xml` |
+| RFE/RL Russia–Ukraine | `https://www.rferl.org/api/zbgvmtl-vomx-tpeq_kmr` with `https://www.rferl.org/api/zviipl-vomx-tpeugmm` as fallback |
+| UN OCHA | `https://www.unocha.org/rss.xml` (wildcard `Accept` plus curl-compatible identifying user-agent) |
+| Kyiv Independent | `https://kyivindependent.com/news-archive/rss/` |
+| Ukrinform | `https://www.ukrinform.net/rss/block-lastnews` |
+| United24 Media | `https://united24media.com/rss/rubrics/war-in-ukraine.rss` (fallback: `https://united24media.com/rss/rubrics/world.rss`) |
+| RFI Ukraine | `https://www.rfi.fr/en/tag/ukraine/rss` (fallback: `https://www.rfi.fr/en/rss`) |
+| The Independent Ukraine | `https://www.independent.co.uk/topic/ukraine/rss` |
 | NPR | `https://feeds.npr.org/1001/rss.xml` |
 | The New York Times Europe | `https://rss.nytimes.com/services/xml/rss/nyt/Europe.xml` |
 | Al Jazeera English | `https://www.aljazeera.com/xml/rss/all.xml` |
@@ -21,22 +43,56 @@ publisher's own story URL and can be fetched without an API key:
 | BBC technology | `https://feeds.bbci.co.uk/news/technology/rss.xml` |
 | The Guardian AI | `https://www.theguardian.com/technology/artificialintelligenceai/rss` |
 | MIT Technology Review | `https://www.technologyreview.com/feed/` |
+| The Verge AI | `https://www.theverge.com/rss/ai-artificial-intelligence/index.xml` |
+| TechCrunch AI | `https://techcrunch.com/category/artificial-intelligence/feed/` |
+| Ars Technica AI | `https://arstechnica.com/ai/feed/` |
+| WIRED AI | `https://www.wired.com/feed/tag/ai/latest/rss` |
 | TechCrunch | `https://techcrunch.com/feed/` |
+| The Register AI + ML | `https://api.theregister.com/api/v1/article?limit=25&orderBy=published&query=tag%3A%22ai%20and%20ml%22&remapper=rss&site_id=2` |
+| OpenAI News | `https://openai.com/news/rss.xml` (first-party product and research announcements) |
+| Google DeepMind Blog | `https://deepmind.google/blog/feed/basic/` (first-party research announcements) |
+| Nature Machine Learning | `https://www.nature.com/subjects/machine-learning.rss` (research feed) |
 | BBC environment/science | `https://feeds.bbci.co.uk/news/science_and_environment/rss.xml` |
 | DW science | `https://rss.dw.com/xml/rss-en-science` |
 | France 24 environment | `https://www.france24.com/en/environment/rss` |
+| Carbon Brief | `https://www.carbonbrief.org/feed/` |
+| Yale Environment 360 | `https://e360.yale.edu/feed.xml` |
+| Inside Climate News | `https://insideclimatenews.org/feed/` |
+| Grist | `https://grist.org/feed/` |
+| Yale Climate Connections | `https://yaleclimateconnections.org/feed/` |
 | GDACS alerts | `https://www.gdacs.org/xml/rss.xml` |
 | USGS earthquakes | `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.atom` |
 
-The seed topics use the publisher feeds above. Topic-specific GDELT RSS
-queries are also enabled with a longer timeout because GDELT is a free global
-discovery layer and can respond more slowly than a publisher feed.
+The seed topics use the publisher feeds above plus additional live feeds from
+the Washington Post, National Review, ABC News Australia, CBC, SCMP, Axios,
+Bloomberg, Wired, the Financial Times, RFE/RL, The Register, OpenAI, Google
+DeepMind, Nature, Kyiv Independent, Ukrinform, United24, RFI, The Independent,
+Yale Environment 360, Inside Climate News, Grist, Yale Climate Connections, and
+Carbon Brief. First-party company and research feeds are retained as distinct
+evidence lanes; they are not treated as neutral independent reporting. Their
+`source_kind` provenance is persisted on the resolved outlet and passed to
+article analysis and briefing prompts, so a product announcement, research
+publication, government update, wire report, and independent publisher report
+cannot be silently counted as equivalent corroboration.
+The RFE/RL, The Register, and Carbon Brief feeds are topic-scoped and therefore
+skip the general keyword filter. Topic-specific GDELT RSS queries
+are deliberately not part of the default seed: the endpoint was intermittently
+unreachable during the live source audit, and a permanently failing discovery
+source should not mark the primary ingest path unhealthy. It can still be
+added as a best-effort `rssSource` for an environment that has verified access.
+Configured fallbacks are also checked when a primary feed is valid but has no
+current, topic-relevant items; a primary conditional `304` does not suppress
+that check. Broad alternates can opt into the normal topic keyword filter, so
+they increase recall without importing unrelated headlines. This keeps a quiet
+or stale publisher endpoint from masking a working alternate feed while
+preserving the primary as healthy when the alternate is unavailable.
 
 ## Free APIs and machine-readable feeds
 
 | Source | Access | Recommended use | Caveat |
 |---|---|---|---|
 | [GDELT DOC 2.0](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | Free public endpoint; no key in the selected RSS mode | Global discovery by topic, including non-English coverage | Treat results as discovery until the linked publisher article is fetched; response latency is variable. |
+| [News API](https://newsapi.org/docs/endpoints/everything) | Optional API key via `NEWS_API_KEY` | Broad `/v2/everything` discovery across many publishers, with bounded pagination | Keep the curated publisher lane as the baseline; rate/quota/provider failures and result-cap truncation are recorded separately. |
 | [USGS feeds/API](https://earthquake.usgs.gov/earthquakes/feed/) | Free | Earthquake alerts and structured event metadata | This is event data, not editorial reporting. |
 | [GDACS feeds/API](https://gdacs.org/feed_reference.aspx) | Free | Disaster alerts, cyclones, floods, and earthquakes | Preserve GDACS attribution and disclaimer. |
 | [CISA KEV JSON](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Free public JSON | Cybersecurity threat updates | It is a vulnerability catalog, not a general news feed. |
@@ -66,6 +122,7 @@ discovery layer and can respond more slowly than a publisher feed.
   and should not be reintroduced. Licensed Reuters feeds are a separate
   Reuters Agency product.
 - Social feeds and OSINT channels should not receive a publisher reliability
-  baseline merely because they are easy to collect. The next source-model pass
-  should add `source_kind`, account/channel provenance, and a separate
-  discovery queue before exposing them alongside reported articles.
+  baseline merely because they are easy to collect. The source model now
+  persists `source_kind`; a future social/OSINT pass still needs account or
+  channel provenance and a separate discovery queue before exposing those
+  signals alongside reported articles.

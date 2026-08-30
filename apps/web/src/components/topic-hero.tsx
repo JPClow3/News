@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import Image from "next/image";
 import {
   Activity,
+  AlertCircle,
   Check,
   Plus,
   RefreshCw,
@@ -35,6 +36,10 @@ export function LiveIndicator({
 
   return (
     <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-busy={isRefreshing}
       className={cn(
         "inline-flex items-center gap-2 text-xs text-[var(--muted)]",
         className,
@@ -45,13 +50,16 @@ export function LiveIndicator({
         <span className="relative inline-flex size-2 rounded-full bg-[var(--success)]" />
       </span>
       <Activity className="size-3.5 text-[var(--accent)]" aria-hidden />
-      <span>Updated {updatedAt}</span>
+      <span>{isRefreshing ? "Refreshing briefing…" : `Updated ${updatedAt}`}</span>
       {onRefresh && (
         <button
           type="button"
           onClick={handleRefreshClick}
-          aria-label="Refresh briefing"
-          className="ml-1 inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+          aria-label={isRefreshing ? "Refreshing briefing" : "Refresh briefing"}
+          disabled={isRefreshing}
+          // Keep a one-pixel cushion for browsers that report fractional
+          // layout values around the 36px touch-target threshold.
+          className="ml-1 inline-flex h-[37px] w-[37px] shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
           title="Refresh briefing"
         >
           <RefreshCw className={cn("size-3", isRefreshing && "animate-spin text-[var(--accent)]")} />
@@ -79,18 +87,29 @@ export function TopicHero({
   imageSrc?: string;
   updatedAt?: string;
   dataWindow?: string;
-  briefingStatus?: "generated" | "pending";
+  briefingStatus?: "generated" | "evidence" | "pending";
   onRefresh?: () => void;
 }) {
   const { isFollowing, toggleFollow } = useUserStore();
   const following = isFollowing(slug);
   const [copied, setCopied] = useState(false);
+  const [shareError, setShareError] = useState(false);
 
-  const handleShare = () => {
+  const handleShare = async () => {
     if (typeof window !== "undefined") {
-      navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      try {
+        if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(window.location.href);
+        setShareError(false);
+        setCopied(true);
+      } catch {
+        setCopied(false);
+        setShareError(true);
+      }
+      window.setTimeout(() => {
+        setCopied(false);
+        setShareError(false);
+      }, 2000);
     }
   };
 
@@ -105,22 +124,30 @@ export function TopicHero({
         <div className="flex min-w-0 flex-col justify-between p-6 sm:p-8 lg:p-10">
           <div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="border-l-2 border-[var(--accent)] pl-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-deep)]">
+              <span className="border-l-2 border-[var(--accent)] pl-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-deep)]">
                 {category}
               </span>
               <span className={cn(
                 "inline-flex items-center gap-1 text-[10px] font-medium",
-                briefingStatus === "pending" ? "text-[var(--warning)]" : "text-[var(--success)]",
+                briefingStatus === "pending" || briefingStatus === "evidence"
+                  ? "text-[var(--warning)]"
+                  : "text-[var(--success)]",
               )}>
                 <span className={cn(
                   "size-1.5 rounded-full",
-                  briefingStatus === "pending" ? "bg-[var(--warning)]" : "bg-[var(--success)]",
+                  briefingStatus === "pending" || briefingStatus === "evidence"
+                    ? "bg-[var(--warning)]"
+                    : "bg-[var(--success)]",
                 )} />
-                {briefingStatus === "pending" ? "Briefing pending" : "Live briefing"}
+                {briefingStatus === "pending"
+                  ? "Briefing pending"
+                  : briefingStatus === "evidence"
+                    ? "Evidence digest"
+                    : "Live briefing"}
               </span>
             </div>
 
-            <h1 className="mt-3 max-w-xl text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
+            <h1 className="mt-3 max-w-xl break-words text-[clamp(2rem,8vw,3rem)] font-semibold leading-[1.05] tracking-[-0.04em]">
               <span className="text-gradient">{title}</span>
             </h1>
 
@@ -144,7 +171,8 @@ export function TopicHero({
               variant={following ? "secondary" : "default"}
               size="sm"
               onClick={() => toggleFollow(slug)}
-              className="h-9 gap-1.5 px-4 font-medium transition-all"
+              aria-pressed={following}
+              className="min-h-10 gap-1.5 px-4 font-medium transition-colors"
             >
               {following ? (
                 <>
@@ -163,13 +191,18 @@ export function TopicHero({
               variant="outline"
               size="sm"
               onClick={handleShare}
-              className="h-9 gap-1.5 px-3 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+              className="min-h-10 gap-1.5 px-3 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
               title="Share topic link"
             >
               {copied ? (
                 <>
                   <Check className="size-3.5 text-[var(--success)]" />
                   <span className="text-[var(--success)]">Link copied</span>
+                </>
+              ) : shareError ? (
+                <>
+                  <AlertCircle className="size-3.5 text-[var(--danger)]" />
+                  <span className="text-[var(--danger)]">Copy unavailable</span>
                 </>
               ) : (
                 <>

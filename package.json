@@ -11,6 +11,7 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "audit:feeds": "node --experimental-strip-types scripts/audit-feeds.mjs",
     "e2e": "turbo run e2e",
     "db:generate": "pnpm --filter @news/db generate",
     "db:push": "pnpm --filter @news/db push",

@@ -18,8 +18,11 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
+    "@news/analysis": "workspace:*",
     "@news/core": "workspace:*",
     "@news/db": "workspace:*",
+    "@news/briefing": "workspace:*",
+    "@news/clustering": "workspace:*",
     "@news/ingestion": "workspace:*",
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-tabs": "^1.1.12",
@@ -35,6 +38,7 @@
     "tailwind-merge": "^3.3.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
     "@eslint/eslintrc": "^3.3.0",
     "@news/tsconfig": "workspace:*",
     "@opennextjs/cloudflare": "~1.19.11",

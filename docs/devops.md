@@ -7,7 +7,7 @@
 | Environment | Worker name | Trigger | Data | Purpose |
 |---|---|---|---|---|
 | Local | `wrangler dev` (miniflare) | manual | Neon dev branch or docker compose Postgres | Development, binding parity |
-| Preview | `news-staging` | push to `main` | Neon staging branch, `news-snapshots-staging` R2 | Integration testing of the implemented ingest stage |
+| Preview | `news-staging` | push to `main` | Neon staging branch, `news-snapshots-staging` R2 | Integration testing of the ingest, cluster, analysis, and briefing stages |
 | Production | `news` | version tag `v*` / manual approval | Neon main branch, `news-snapshots` R2 | Real users |
 
 Neon branches mirror this: `main` (prod) ← `staging` ← per-feature branches. Migrations are always tested on the staging branch before the prod branch.
@@ -90,7 +90,7 @@ sequenceDiagram
     Dev->>GH: merge PR to main
     GH->>GH: quality-gate (build/lint/typecheck/test)
     GH->>CF: opennextjs-cloudflare deploy --env staging
-    CF->>W: new staging deployment (ingest-only crons)
+    CF->>W: new staging deployment (ingest + intelligence crons)
     Note over W: staging validates migrations + pipeline cadence
 
     Dev->>GH: push v1.4.0 tag
@@ -116,41 +116,106 @@ GitHub environment `production` should additionally require manual approval (Set
 
 ## Cron Pipelines
 
-Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler. Only ingest is currently scheduled; future stages must not be added until their worker implementation exists:
+Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler:
 
 | Cron (UTC) | Pipeline | Work |
 |---|---|---|
 | `*/10 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
-| — | cluster | Planned; not scheduled until `packages/clustering` exists |
-| — | analyze | Planned; not scheduled until `packages/analysis` exists |
-| — | brief | Planned; not scheduled until `packages/briefing` exists |
+| `7 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
+| `17 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
+| `33 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
 
-Staging overrides to ingest-only (`*/15 * * * *`) so LLM spend stays on production data flows only.
+Clustering runs before analysis so new articles can receive peer context. Briefings
+then use recent article evidence plus durable event context and prior deltas.
+
+Staging uses the same intelligence cadence with its own secrets and database.
+
+Ingest keeps curated publisher RSS/Atom as the baseline and can add the
+configured News API `/v2/everything` discovery lane when `NEWS_API_KEY` exists.
+Each topic's feed source may provide ordered fallback URLs; non-feed `200`
+responses are recorded as failures so fallback sources are attempted. A News
+API outage therefore does not suppress publisher coverage, while its failure
+is visible in the per-topic counters when that optional lane is enabled. The
+discovery request follows News API `totalResults` through up to three pages by
+default (five at most); if a later page fails, earlier results are still
+processed and the run records a partial failure. If the configured page cap is
+smaller than the available result set, `newsApiResultsTruncated` records the
+bounded boundary rather than allowing the omission to look like a clean full
+refresh.
+
+Fresh source validators are committed only after the candidate items have
+reached a durable outcome. If an article insert or outlet resolution fails,
+the source validator is cleared so the next scheduled run replays the source
+instead of accepting a `304` for an item that was never stored. If a response
+cannot be parsed as a feed, its validators are also cleared so a later `304`
+cannot bypass the configured fallback URL.
+
+An article insert that returns no durable row is also treated as an item
+failure, clears the fresh validator, and is replayed on the next run rather
+than being silently acknowledged.
+
+Article enrichment is also self-healing: rows inserted with a temporary page,
+R2, or embedding failure are retried in a bounded recent-article backfill pass,
+even when the source feed itself returns `304`. The pass updates the original
+row rather than inserting a duplicate and excludes syndication pointers that
+already reference a canonical article. Monitor `backfillAttempts`,
+`backfilled`, and `backfillFailures` alongside the existing ingest counters.
+Fresh embeddings are submitted in batches of at most 32 inputs; a rejected
+batch is retried per article so provider validation or payload-size problems do
+not discard otherwise usable source coverage. Successful snapshot, content, and
+embedding repairs advance the article freshness timestamp, which invalidates a
+briefing that was generated before the evidence became complete.
+`unknownOutlets` counts newly created outlet records; `unresolvedOutlets` is
+kept separate and marks source items that were dropped because no outlet could
+be resolved. Article analysis runs with a fixed concurrency of three so a
+large evidence window cannot serialize provider latency across the whole
+hourly intelligence schedule. A transient failure while resolving or writing
+one item is isolated and reported as `itemFailures`, allowing later items in
+the same source batch to continue.
 
 ```mermaid
 flowchart TD
     CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
     WH --> INGEST["ingest */10min"]
+    WH --> CLUSTER["cluster at :07"]
+    WH --> ANALYZE["analyze at :17"]
+    WH --> BRIEF["brief at :33"]
 
     INGEST --> SRC[("News APIs · RSS feeds")]
     INGEST --> R2[("R2 snapshot bucket")]
     INGEST --> DB[(Neon Postgres + pgvector)]
+    CLUSTER --> DB
+    ANALYZE --> DB
+    BRIEF --> DB
     DB -. live article reads .-> APP["topic page request path"]
 ```
 
-Pipeline failure semantics: the implemented ingest stage is idempotent and
-re-running it dedupes articles. Feed, snapshot, and embedding failures are
-returned as partial/failed results and written to the ingest-run audit table;
-clustering, analysis, and briefing workers remain explicitly unscheduled until
-their provider-backed workers exist. Sentry should gain stage-specific counters
-as each stage is implemented.
+Pipeline failure semantics: the ingest stage is idempotent and re-running it
+dedupes articles. Feed, snapshot, and embedding failures are returned as
+partial/failed results and written to the ingest-run audit table. Cluster
+refreshes reuse matching events and only update durable memberships after a
+successful grouping pass. Analysis failures are retained as failed versioned
+rows for retry, while a briefing failure leaves the last successful same-day
+briefing untouched. Every downstream topic/stage execution also writes an
+`intelligence_runs` row with counters and bounded errors; a stale `running`
+row identifies an interrupted execution. Provider attempts are additionally
+recorded in `intelligence_attempts`, including retry backoff and terminal
+failure details. Failure to write any audit row is logged but does not take
+down the source or provider stage.
+
+The `/api/health/pipeline` probe is the operational freshness signal. It reads
+the latest durable run for each active topic and reports `ok` only when ingest
+is fresh within 30 minutes and each downstream stage is fresh within three
+hours. A recent `running` row is reported as running; an old one is reported as
+interrupted. The endpoint returns `503` for any degraded or unavailable stage,
+while `/api/health` remains an unconditional liveness check.
 
 ## Secrets & Configuration
 
 Three distinct layers — never mix them:
 
 1. **Wrangler vars** (non-secret, per-env, in `wrangler.jsonc`): `NEXT_PUBLIC_APP_URL`, `SENTRY_ENVIRONMENT`, `LOG_LEVEL`.
-2. **Worker secrets** (`wrangler secret put NAME --env staging|production`): `DATABASE_URL`, `OPENAI_API_KEY`, `CRON_SECRET`, and optional `SENTRY_DSN`. Never in git.
+2. **Worker secrets** (`wrangler secret put NAME --env staging|production`): `DATABASE_URL`, `OPENAI_API_KEY`, `CRON_SECRET`, optional `NEWS_API_KEY`, and optional `SENTRY_DSN`. Never in git.
 3. **Local `.env`** (git-ignored, see `.env.example`): mirrors the same names for `pnpm dev`; docker compose injects its own values.
 
 Rotation runbook: create the new secret with `wrangler secret put` → deploy (vars are encrypted per-version) → verify via Sentry/logs → revoke old value at the provider.

@@ -25,6 +25,7 @@ export async function seedDatabase(db: Database) {
       .values({
         name: outlet.name,
         domain: outlet.domain,
+        sourceKind: outlet.sourceKind ?? "publisher",
         baselineLean: outlet.baselineLean,
         baselineSource: outlet.baselineSource,
         baselineConfidence: outlet.baselineConfidence,
@@ -33,6 +34,7 @@ export async function seedDatabase(db: Database) {
         target: schema.outlets.domain,
         set: {
           name: outlet.name,
+          sourceKind: outlet.sourceKind ?? "publisher",
           baselineLean: outlet.baselineLean,
           baselineSource: outlet.baselineSource,
           baselineConfidence: outlet.baselineConfidence,

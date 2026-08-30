@@ -22,7 +22,7 @@ export function TopicSwitcher({
   const displayTopics = followedTopics.length > 0 ? followedTopics : allTopics;
 
   return (
-    <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
+    <div className="flex items-center gap-2 overflow-x-auto py-1.5 scrollbar-none">
       {displayTopics.map((topic) => {
         const isActive = topic.slug === currentSlug;
         const newDeltasCount = topic.deltas.filter((d) => d.direction === "new" || d.direction === "up").length;
@@ -31,11 +31,12 @@ export function TopicSwitcher({
           <Link
             key={topic.slug}
             href={`/topic/${topic.slug}`}
+            aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap",
+              "group flex min-h-9 shrink-0 items-center gap-2 rounded-md border px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap",
               isActive
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] shadow-sm"
-                : "border-[var(--card-border)] bg-white/50 text-[var(--muted)] hover:border-[#b8d7df] hover:bg-white hover:text-[var(--foreground)]",
+                : "border-[var(--card-border)] bg-[var(--card)] text-[var(--muted)] hover:border-[var(--accent)] hover:bg-white hover:text-[var(--foreground)]",
             )}
           >
             <TopicIcon slug={topic.slug} icon={topic.icon} className="size-3.5 shrink-0" />

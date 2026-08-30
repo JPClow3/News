@@ -52,9 +52,9 @@ flowchart LR
         ROUTES --- api
         SCHED["scheduled() handler"] --> DISPATCH{"event.cron"}
         DISPATCH -->|*/10 min| ING[ingest]
-        DISPATCH -->|hourly :17| CLU[cluster]
-        DISPATCH -->|4h :33| ANA[analyze]
-        DISPATCH -->|05:00 UTC| BRI[brief]
+        DISPATCH -->|hourly :07| CLU[cluster]
+        DISPATCH -->|hourly :17| ANA[analyze]
+        DISPATCH -->|hourly :33| BRI[brief]
     end
     ING --> DB1[(Neon)]
     CLU --> DB1
@@ -82,12 +82,12 @@ flowchart LR
     MIG["pnpm db:generate / db:push<br/>(CI or local)"] -->|targets DATABASE_URL| STG
     MIG -->|after staging soak| PROD
 
-    PROD --- SCHEMA["tables:<br/>topics · events · articles<br/>analyses · briefings · deltas<br/>outlets · embeddings(vector 768)"]
+    PROD --- SCHEMA["tables:<br/>topics · events · articles<br/>analyses · briefings · deltas<br/>ingest_runs · intelligence_runs<br/>outlets · embeddings(vector 1536)"]
 ```
 
 **Branching workflow**: create feature branch → `db:push` against it → run pipelines against it via a temporary worker env → merge migrations to staging branch → soak in staging → apply to `main`. Copy-on-write makes each clone instant and near-free; stale branches are deleted weekly.
 
-**pgvector specifics**: HNSW index on `articles.embedding`; clustering queries always filter `(topic_id, created_at > now() - interval '48 hours')` first so the index only sees small candidate sets.
+**pgvector specifics**: HNSW index on `article_embeddings.embedding`; clustering reads a bounded `(topic_id, published_at >= now() - interval '48 hours')` candidate window before deterministic grouping.
 
 ## Cloudflare R2
 
@@ -159,7 +159,7 @@ Today the app ships the default OpenNext cache (no cross-isolate ISR state). Whe
 | Request load | Workers auto-scale per-isolate | none practical |
 | Ingest volume | topics × sources budget; serial fetch per topic | ~50 topics × 20 sources @10min cadence |
 | Vector search | HNSW + 48h window filter | low millions of vectors |
-| Analysis throughput | once-per-canonical-article rule; 4h sweeps | LLM spend, not compute |
+| Analysis throughput | once-per-canonical-article rule plus prompt/peer-context re-analysis; hourly sweeps | LLM spend, not compute |
 | DB connections | Neon serverless driver (HTTP) | no pool exhaustion possible |
 | Briefing freshness | significance-triggered refresh throttle | n/a |
 
@@ -202,7 +202,7 @@ Recovery objectives: deploys roll back in seconds (version repoint); database re
 | Neon | compute hours + storage | branch hours, vector storage |
 | LLM | tokens | canonical articles × sweep frequency |
 
-Cost control lives mostly in product logic: analysis runs once per canonical article, embeddings batched, briefing regeneration throttled by significance heuristics ([architecture.md](./architecture.md)).
+Cost control lives mostly in product logic: analysis runs once per canonical article except for prompt/peer-context upgrades, embeddings are batched, and briefing regeneration can be throttled by significance heuristics ([architecture.md](./architecture.md)).
 
 ## Observability
 

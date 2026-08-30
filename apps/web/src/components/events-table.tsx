@@ -40,14 +40,14 @@ export function EventsTable({
   return (
     <div className="space-y-3">
       {selectedEventFilter && (
-        <div className="flex items-center justify-between rounded-xl border border-[#c7e3e8] bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--accent-deep)]">
-          <span className="flex items-center gap-1.5 font-medium">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c7e3e8] bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--accent-deep)]">
+          <span className="flex min-w-0 items-center gap-1.5 font-medium">
             <Filter className="size-3" /> Filtering articles by selected event
           </span>
           <button
             type="button"
             onClick={() => onFilterByEvent?.(null)}
-            className="font-semibold underline hover:text-[var(--foreground)]"
+            className="shrink-0 font-semibold underline hover:text-[var(--foreground)]"
           >
             Clear Filter
           </button>
@@ -55,9 +55,9 @@ export function EventsTable({
       )}
 
       <div className="overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card)]">
-        <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--background)] px-5 py-3 text-xs font-medium uppercase tracking-wider text-[var(--muted)]">
-          <span>Major Development Clusters</span>
-          <span>Coverage Split</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[var(--card-border)] bg-[var(--background)] px-5 py-3 text-xs font-medium uppercase tracking-wider text-[var(--muted)]">
+          <span className="min-w-0">Major Development Clusters</span>
+          <span className="shrink-0">Coverage Split</span>
         </div>
 
         <div className="divide-y divide-[var(--card-border)]">
@@ -70,16 +70,18 @@ export function EventsTable({
             return (
               <div key={event.title} className="transition-colors hover:bg-[var(--accent-soft)]/35">
                 {/* Header Row */}
-                <div
-                  onClick={() => toggleExpand(eventId)}
-                  className="flex cursor-pointer items-center justify-between gap-4 p-4 text-left select-none"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-3 p-4 text-left select-none">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpand(eventId)}
+                    aria-expanded={isExpanded}
+                    className="col-span-2 flex min-w-0 items-center gap-3 text-left"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-deep)]">
                       <Layers className="size-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex min-w-0 items-start gap-2">
+                    </span>
+                    <span className="min-w-0">
+                      <span className="flex min-w-0 items-start gap-2">
                       <span className="min-w-0 font-semibold text-sm leading-snug text-[var(--foreground)]">
                           {event.title}
                         </span>
@@ -88,21 +90,22 @@ export function EventsTable({
                             Active Filter
                           </span>
                         )}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--muted)]">
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-2 text-xs text-[var(--muted)]">
                         <span className="tabular-nums">
                           <CountUp to={event.sourceCount} /> outlets reporting
                         </span>
-                      </div>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
 
-                  <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-                    <div className="hidden sm:block w-36">
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                    <div className="hidden w-28 sm:block">
                       <CoverageBar coverage={event.coverage} showLabels={false} />
                     </div>
                     <button
                       type="button"
+                      onClick={() => toggleExpand(eventId)}
                       aria-label={isExpanded ? "Collapse development details" : "Expand development details"}
                       aria-expanded={isExpanded}
                       className="inline-flex size-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"

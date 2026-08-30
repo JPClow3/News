@@ -11,7 +11,7 @@ export const runtime = "nodejs";
  * the cron's HTTP target in `wrangler.jsonc`) or you can point an external
  * scheduler at `/api/cron/ingest?topic=<slug>`. The handler dispatches to
  * `@news/ingestion` using the bindings exposed via the OpenNext
- * request context (DATABASE_URL, OPENAI_API_KEY, SNAPSHOT_BUCKET).
+ * request context (DATABASE_URL, OPENAI_API_KEY, NEWS_API_KEY, SNAPSHOT_BUCKET).
  *
  * Auth: every deployed request must include `Authorization: Bearer <secret>`
  * or `X-Cron-Secret: <secret>`. Only local development/tests may omit it.
@@ -42,6 +42,7 @@ async function handle(request: Request): Promise<NextResponse> {
   const bindings: WorkerBindings = {
     DATABASE_URL: runtime.DATABASE_URL,
     OPENAI_API_KEY: runtime.OPENAI_API_KEY,
+    NEWS_API_KEY: runtime.NEWS_API_KEY,
     CRON_SECRET: runtime.CRON_SECRET,
     SNAPSHOT_BUCKET: runtime.SNAPSHOT_BUCKET as WorkerBindings["SNAPSHOT_BUCKET"],
     ALLOW_IN_MEMORY_SNAPSHOT: localFallbacksAllowed,

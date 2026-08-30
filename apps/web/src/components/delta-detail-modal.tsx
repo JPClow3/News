@@ -2,17 +2,17 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, ShieldCheck, CirclePlus, X } from "lucide-react";
 import type { RichDelta, MockArticle } from "@/lib/mock-data";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { relativeTime } from "@/lib/utils";
 
 const DIRECTION_BADGE = {
-  up: { Icon: ArrowUp, label: "Increased", className: "bg-[#edf5ee] text-[var(--success)] border-[#cfe3d4]" },
-  down: { Icon: ArrowDown, label: "Decreased", className: "bg-[#fbefed] text-[var(--danger)] border-[#efd0cc]" },
+  up: { Icon: ArrowUp, label: "Increased", className: "bg-[var(--surface-success)] text-[var(--success)] border-[#cfe3d4]" },
+  down: { Icon: ArrowDown, label: "Decreased", className: "bg-[var(--surface-danger)] text-[var(--danger)] border-[#efd0cc]" },
   flat: { Icon: ArrowRight, label: "Unchanged", className: "bg-[var(--background)] text-[var(--muted)] border-[var(--card-border)]" },
-  new: { Icon: Sparkles, label: "New Factor", className: "bg-[#fbf3e6] text-[var(--warning)] border-[#ead9bf]" },
+  new: { Icon: CirclePlus, label: "New Factor", className: "bg-[var(--surface-warning)] text-[var(--warning)] border-[#ead9bf]" },
 };
 
 export function getSupportingArticles(delta: RichDelta, articles: MockArticle[]): MockArticle[] {

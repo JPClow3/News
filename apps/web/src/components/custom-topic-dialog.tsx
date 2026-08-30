@@ -4,7 +4,7 @@ import * as React from "react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { PenLine, PlusCircle, X } from "lucide-react";
+import { LoaderCircle, PenLine, PlusCircle, X } from "lucide-react";
 import { useUserStore } from "@/lib/user-store";
 import { Button } from "./ui/button";
 import type { RichTopic } from "@/lib/mock-data";
@@ -64,7 +64,6 @@ export function CustomTopicDialog({
     };
 
     addCustomTopic(newTopic);
-    setIsSubmitting(false);
     onCreated?.();
     router.push(`/topic/${newTopic.slug}`);
   };
@@ -186,9 +185,9 @@ export function CustomTopicDialog({
               <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={isSubmitting || !name.trim()}>
-                <PlusCircle className="size-3.5" />
-                <span>Create topic</span>
+              <Button type="submit" size="sm" disabled={isSubmitting || !name.trim()} aria-busy={isSubmitting}>
+                {isSubmitting ? <LoaderCircle className="size-3.5 animate-spin" /> : <PlusCircle className="size-3.5" />}
+                <span>{isSubmitting ? "Creating…" : "Create topic"}</span>
               </Button>
             </div>
           </form>

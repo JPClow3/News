@@ -73,6 +73,7 @@ export function AudioBriefingPlayer({
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? "Pause 60s Situation Briefing" : "Play 60s Situation Briefing"}
+            aria-pressed={isPlaying}
             className="flex size-11 items-center justify-center rounded-full bg-[var(--accent-deep)] text-white shadow-sm transition-transform hover:scale-105 active:scale-95"
           >
             {isPlaying ? <Pause className="size-5" /> : <Play className="ml-0.5 size-5" />}
@@ -160,19 +161,20 @@ export function AudioBriefingPlayer({
         <span className="w-9 font-mono text-xs tabular-nums text-[var(--muted)]">
           {formatTime(currentTime)}
         </span>
-        <div
-          className="relative h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-[var(--background)]"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const clickPos = (e.clientX - rect.left) / rect.width;
-            setCurrentTime(clickPos * durationSeconds);
+        <input
+          type="range"
+          min="0"
+          max={durationSeconds}
+          step="0.1"
+          value={currentTime}
+          onChange={(event) => setCurrentTime(Number(event.target.value))}
+          aria-label="Briefing progress"
+          aria-valuetext={`${formatTime(currentTime)} of ${formatTime(durationSeconds)}`}
+          className="audio-progress h-2 min-w-0 flex-1 cursor-pointer rounded-full"
+          style={{
+            background: `linear-gradient(to right, var(--accent) ${progressPct}%, var(--background) ${progressPct}%)`,
           }}
-        >
-          <div
-            className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
+        />
         <span className="w-9 text-right font-mono text-xs tabular-nums text-[var(--muted)]">
           {formatTime(durationSeconds)}
         </span>

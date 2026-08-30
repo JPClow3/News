@@ -4,8 +4,8 @@
   --brand-paper: #f6f4ef;
   --brand-bright-paper: #fffdf9;
   --brand-ink-navy: #22344a;
-  --brand-quiet-ink: #6e7784;
-  --brand-ledger-line: #e2ddd4;
+  --brand-quiet-ink: #556474;
+  --brand-ledger-line: #d6d0c6;
   --brand-signal-blue: #318caf;
   --brand-deep-signal: #176b8d;
   --brand-coral-marker: #d47c6d;
@@ -13,17 +13,26 @@
   --background: #f6f4ef;
   --foreground: #22344a;
   --card: #fffdf9;
-  --card-border: #e2ddd4;
-  --muted: #6e7784;
+  --card-border: #d6d0c6;
+  --muted: #556474;
   --accent: #318caf;
   --accent-deep: #176b8d;
-  --accent-soft: #e5f2f5;
-  --left-color: #5b8db3;
-  --center-color: #91877c;
-  --right-color: #d47c6d;
-  --success: #4f8967;
-  --warning: #bd853d;
-  --danger: #c96e68;
+  --accent-soft: #e1eef1;
+  --surface-subtle: #efede8;
+  --surface-selected: #dcebee;
+  --border-strong: #aaa094;
+  --surface-left: #e7f0f7;
+  --surface-center: #f0ede9;
+  --surface-right: #fae9e5;
+  --surface-success: #edf5ee;
+  --surface-warning: #fbf3e6;
+  --surface-danger: #fbefed;
+  --left-color: #356688;
+  --center-color: #625a52;
+  --right-color: #8f463d;
+  --success: #2f6b46;
+  --warning: #7a4b17;
+  --danger: #8b3f39;
   --shadow: 0 16px 36px rgba(56, 66, 72, 0.09);
 }
 
@@ -37,11 +46,7 @@ html {
 }
 
 body {
-  background:
-    radial-gradient(900px 500px at 94% -10%, rgba(91, 165, 187, 0.15), transparent 62%),
-    radial-gradient(760px 460px at -10% 16%, rgba(226, 163, 126, 0.12), transparent 58%),
-    linear-gradient(120deg, rgba(255, 255, 255, 0.72), transparent 45%),
-    var(--background);
+  background: radial-gradient(900px 500px at 94% -10%, rgba(91, 165, 187, 0.1), transparent 62%), var(--background);
   color: var(--foreground);
   font-family:
     ui-sans-serif,
@@ -54,16 +59,18 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "ss01";
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 2px;
+}
+
 body::before {
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   content: "";
-  background-image: radial-gradient(rgba(34, 52, 74, 0.08) 0.7px, transparent 0.7px);
-  background-size: 24px 24px;
-  mask-image: linear-gradient(to bottom, black, transparent 72%);
-  opacity: 0.28;
+  background-image: none;
 }
 
 ::selection {
@@ -124,9 +131,22 @@ body::before {
 }
 
 .glass {
-  background: rgba(255, 253, 249, 0.88);
-  backdrop-filter: blur(14px);
+  background: rgba(255, 253, 249, 0.94);
+  backdrop-filter: saturate(100%) blur(8px);
   border-bottom: 1px solid var(--card-border);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@supports (padding: env(safe-area-inset-bottom)) {
+  .mobile-nav-safe-area {
+    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  }
 }
 
 .card-hover {
@@ -140,6 +160,56 @@ body::before {
   background-color: #ffffff;
   border-color: #b8d7df;
   box-shadow: var(--shadow);
+}
+
+.skeleton {
+  background: linear-gradient(
+    105deg,
+    var(--surface-subtle) 18%,
+    #f8f6f1 42%,
+    var(--surface-subtle) 66%
+  );
+  background-size: 220% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+
+.audio-progress {
+  appearance: none;
+  border: 1px solid transparent;
+  background: var(--background);
+}
+
+.audio-progress::-webkit-slider-thumb {
+  width: 0.9rem;
+  height: 0.9rem;
+  appearance: none;
+  border: 2px solid var(--card);
+  border-radius: 9999px;
+  background: var(--accent-deep);
+  box-shadow: 0 0 0 1px var(--accent-deep);
+}
+
+.audio-progress::-moz-range-thumb {
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid var(--card);
+  border-radius: 9999px;
+  background: var(--accent-deep);
+  box-shadow: 0 0 0 1px var(--accent-deep);
+}
+
+.audio-progress:focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 3px;
 }
 
 /* Keep emphasis typographic, not glossy. */
@@ -218,8 +288,13 @@ body::before {
   .animate-wave-3,
   .animate-wave-4,
   .animate-wave-5,
+  .skeleton,
   * {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .skeleton {
+    background: var(--surface-subtle);
   }
 }

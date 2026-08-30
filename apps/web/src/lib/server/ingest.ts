@@ -15,6 +15,7 @@ import { createR2SnapshotStore } from "@news/ingestion/snapshot";
 export type WorkerBindings = {
   DATABASE_URL?: string;
   OPENAI_API_KEY?: string;
+  NEWS_API_KEY?: string;
   CRON_SECRET?: string;
   SNAPSHOT_BUCKET?: R2Bucket;
   ALLOW_IN_MEMORY_SNAPSHOT?: boolean;
@@ -42,10 +43,11 @@ export async function runIngest(
 
   const fetcher = createDefaultFetcher();
 
-  const apiKey = bindings.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "";
-  if (!apiKey && !bindings.ALLOW_STUB_EMBEDDER) {
-    throw configurationError("OPENAI_API_KEY_MISSING", "OPENAI_API_KEY is not configured");
-  }
+  const apiKey = (bindings.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
+  // Source collection must remain useful during an embedding-provider outage
+  // or before the optional enrichment key is provisioned. The ingest result
+  // records the skipped enrichment as partial, and a later run can repair it.
+  const skipEmbeddings = !apiKey && !bindings.ALLOW_STUB_EMBEDDER;
   const embedder = apiKey
     ? createOpenAIEmbedder({ apiKey })
     : bindings.ALLOW_STUB_EMBEDDER
@@ -88,6 +90,8 @@ export async function runIngest(
     fetcher,
     embedder,
     snapshotStore,
+    skipEmbeddings,
+    newsApiKey: bindings.NEWS_API_KEY ?? process.env.NEWS_API_KEY,
   });
   return result;
 }

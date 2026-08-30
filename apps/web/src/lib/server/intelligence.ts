@@ -1,0 +1,1238 @@
+/**
+ * Provider-backed intelligence stages.
+ *
+ * Ingest writes source evidence first. These stages consume that evidence,
+ * validate every model response, and persist only complete records. A failed
+ * model call therefore leaves the last good briefing visible instead of
+ * replacing it with an unverified draft.
+ */
+import { and, desc, eq, gt, gte, inArray, isNull } from "drizzle-orm";
+import { analyzeArticle, createOpenAIAnalysisProvider } from "@news/analysis";
+import { framingLabel, languageFindingsSchema, qualityChecklistSchema, type SourceKind } from "@news/core";
+import { clusterArticles } from "@news/clustering";
+import {
+  createOpenAIBriefingProvider,
+  validateBriefingDraft,
+  type BriefingEvidence,
+} from "@news/briefing";
+import { createDb } from "@news/db";
+import * as schema from "@news/db/schema";
+import { extractArticleText } from "@news/ingestion/html";
+import { createR2SnapshotStore, type SnapshotStore } from "@news/ingestion/snapshot";
+
+export type IntelligenceStage = "cluster" | "analyze" | "brief" | "all";
+
+export type IntelligenceBindings = {
+  DATABASE_URL?: string;
+  OPENAI_API_KEY?: string;
+  LLM_MODEL?: string;
+  SNAPSHOT_BUCKET?: unknown;
+};
+
+export type IntelligenceResult = {
+  stage: "cluster" | "analyze" | "brief";
+  topicSlug: string;
+  status: "ok" | "partial" | "failed";
+  processed: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  errors: string[];
+  durationMs: number;
+};
+
+const ANALYSIS_PROMPT_VERSION = "analysis-v2-evidence-first-peer-comparison";
+const BRIEFING_PROMPT_VERSION = "briefing-v2-evidence-first-source-signals";
+const LOOKBACK_HOURS = 48;
+const CLUSTER_SIMILARITY_THRESHOLD = 0.82;
+const BRIEFING_SOURCE_TEXT_LIMIT = 3_000;
+const MAX_BRIEFING_SOURCE_TEXTS = 12;
+const ANALYSIS_CONCURRENCY = 3;
+const BRIEFING_MIN_NEW_ARTICLES = 2;
+const BRIEFING_MAX_STALENESS_MS = 6 * 60 * 60 * 1_000;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function requireOpenAI(apiKey: string): void {
+  if (!apiKey) {
+    throw Object.assign(new Error("OPENAI_API_KEY is not configured"), {
+      code: "OPENAI_API_KEY_MISSING",
+    });
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseEmbedding(value: unknown): number[] | null {
+  const parsed = typeof value === "string"
+    ? (() => {
+        try {
+          return JSON.parse(value) as unknown;
+        } catch {
+          return null;
+        }
+      })()
+    : value;
+  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  const embedding = parsed.map((component) => typeof component === "number" ? component : Number(component));
+  return embedding.every((component) => Number.isFinite(component)) ? embedding : null;
+}
+
+function coverageForArticles(
+  articles: Array<{ baselineLean: number | null; framingScore?: number | null; framingConfidence?: number | null; dedupeOf?: string | null }>,
+): { left: number; center: number; right: number } | null {
+  const counts = { left: 0, center: 0, right: 0 };
+  let known = 0;
+  for (const article of articles) {
+    if (article.dedupeOf) continue;
+    const baseline = article.baselineLean;
+    const score = article.framingScore;
+    const confidence = article.framingConfidence;
+    const effectiveLean = baseline === null && score == null
+      ? null
+      : baseline === null
+        ? score
+        : score == null || confidence == null
+          ? baseline
+          : baseline * 0.4 + score * 0.6;
+    if (effectiveLean == null || !Number.isFinite(effectiveLean)) continue;
+    known += 1;
+    if (effectiveLean < -10) counts.left += 1;
+    else if (effectiveLean > 10) counts.right += 1;
+    else counts.center += 1;
+  }
+  if (known === 0) return null;
+  const left = Math.round((counts.left * 100) / known);
+  const right = Math.round((counts.right * 100) / known);
+  return { left, center: 100 - left - right, right };
+}
+
+function createSnapshotReader(bucket: unknown): SnapshotStore | null {
+  return bucket ? createR2SnapshotStore(bucket) : null;
+}
+
+async function mapWithConcurrency<T, R>(
+  values: T[],
+  concurrency: number,
+  operation: (value: T) => Promise<R>,
+): Promise<R[]> {
+  const output = new Array<R>(values.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, Math.floor(concurrency)), values.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex;
+        nextIndex += 1;
+        if (index >= values.length) return;
+        output[index] = await operation(values[index]!);
+      }
+    }),
+  );
+
+  return output;
+}
+
+export function prioritizeBriefingRows<T extends { id: string; outletId: string; dedupeOf?: string | null }>(
+  rows: T[],
+  eventByArticle: Map<string, BriefingEvidence["event"]>,
+): T[] {
+  const selected: T[] = [];
+  const selectedIds = new Set<string>();
+  const selectedEvents = new Set<string>();
+  const selectedOutlets = new Set<string>();
+  const add = (row: T) => {
+    if (selectedIds.has(row.id)) return;
+    selected.push(row);
+    selectedIds.add(row.id);
+    selectedOutlets.add(row.outletId);
+    const eventId = eventByArticle.get(row.id)?.id;
+    if (eventId) selectedEvents.add(eventId);
+  };
+  const independentRows = rows.filter((row) => !row.dedupeOf);
+
+  // First spend context on distinct developments covered by distinct outlets.
+  for (const row of independentRows) {
+    const eventId = eventByArticle.get(row.id)?.id;
+    if (eventId && !selectedEvents.has(eventId) && !selectedOutlets.has(row.outletId)) add(row);
+  }
+  // Then cover additional developments even when the best report shares an outlet.
+  for (const row of independentRows) {
+    const eventId = eventByArticle.get(row.id)?.id;
+    if (eventId && !selectedEvents.has(eventId)) add(row);
+  }
+  // Then add an outlet-diverse unclustered report set.
+  for (const row of independentRows) {
+    if (!selectedOutlets.has(row.outletId)) add(row);
+  }
+  // Finally retain all remaining recent evidence in source order.
+  for (const row of rows) add(row);
+  return selected;
+}
+
+/** Return only original reports for freshness and corroboration signals. */
+export function independentArticleIds<T extends { id: string; dedupeOf?: string | null }>(rows: T[]): string[] {
+  return rows.filter((row) => !row.dedupeOf).map((row) => row.id);
+}
+
+export function shouldRefreshAnalysis(
+  latest: {
+    status: "ok" | "failed";
+    promptVersion?: string | null;
+    comparisonProse?: string | null;
+  } | null | undefined,
+  hasComparisonContext: boolean,
+): boolean {
+  if (!latest || latest.status !== "ok") return true;
+  // Prompt upgrades must create a new version rather than silently leaving an
+  // older, weaker analysis in the current briefing.
+  if (latest.promptVersion !== ANALYSIS_PROMPT_VERSION) return true;
+  // A cluster can become multi-source after the first analysis. Revisit the
+  // article once peer evidence exists so comparison prose is not permanently
+  // missing from the digest.
+  return hasComparisonContext && !latest.comparisonProse;
+}
+
+export function shouldRefreshBriefing(
+  previous: { updatedAt: Date; briefingDate?: string | null; promptVersion?: string | null } | null | undefined,
+  latestArticleFetchedAt: Date | null | undefined,
+  latestAnalysisAt: Date | null | undefined,
+  signals?: {
+    now?: Date;
+    currentBriefingDate?: string;
+    newArticleCount?: number;
+    newOutletCount?: number;
+    newMajorEventCount?: number;
+  },
+): boolean {
+  if (!previous) return true;
+  if (previous.promptVersion !== BRIEFING_PROMPT_VERSION) return true;
+  if (latestAnalysisAt !== null && latestAnalysisAt !== undefined && latestAnalysisAt > previous.updatedAt) {
+    return true;
+  }
+  const hasNewArticles = latestArticleFetchedAt !== null
+    && latestArticleFetchedAt !== undefined
+    && latestArticleFetchedAt > previous.updatedAt;
+  if (!hasNewArticles) return false;
+  // Callers that do not provide coverage signals retain the historical
+  // conservative behavior: any new article triggers a refresh.
+  if (!signals) return true;
+
+  // A new calendar day always gets a fresh briefing, even when only one
+  // publisher has reported so far.
+  if (signals.currentBriefingDate && previous.briefingDate && signals.currentBriefingDate !== previous.briefingDate) {
+    return true;
+  }
+  // Independent coverage and durable multi-source events are high-signal
+  // changes; regenerate immediately when either arrives.
+  if ((signals.newArticleCount ?? 0) >= BRIEFING_MIN_NEW_ARTICLES) return true;
+  if ((signals.newOutletCount ?? 0) >= 2) return true;
+  if ((signals.newMajorEventCount ?? 0) > 0) return true;
+  // Do not defer a lone report forever. This is also the safety valve for a
+  // topic whose reporting remains single-source during a quiet news cycle.
+  const now = signals.now ?? new Date();
+  return now.getTime() - previous.updatedAt.getTime() >= BRIEFING_MAX_STALENESS_MS;
+}
+
+type IntelligenceStageResult = Exclude<IntelligenceStage, "all">;
+
+type ProviderAttemptEvent = {
+  attempt: number;
+  status: "succeeded" | "retrying" | "failed";
+  httpStatus?: number;
+  errorMessage?: string;
+  backoffMs: number;
+  durationMs: number;
+  articleId?: string;
+};
+
+function failedStageResult(
+  stage: IntelligenceStageResult,
+  topicSlug: string,
+  startedAt: number,
+  error: unknown,
+): IntelligenceResult {
+  return {
+    stage,
+    topicSlug,
+    status: "failed",
+    processed: 0,
+    succeeded: 0,
+    failed: 1,
+    skipped: 0,
+    errors: [`${stage} failed for ${topicSlug}: ${errorMessage(error)}`.slice(0, 500)],
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+async function startIntelligenceRun(
+  db: ReturnType<typeof createDb>,
+  topicId: string,
+  stage: IntelligenceStageResult,
+  modelId: string,
+  startedAt: Date,
+): Promise<string | null> {
+  try {
+    const rows = await db
+      .insert(schema.intelligenceRuns)
+      .values({
+        topicId,
+        stage,
+        startedAt,
+        modelId: stage === "cluster" ? null : modelId,
+      })
+      .returning({ id: schema.intelligenceRuns.id });
+    return rows[0]?.id ?? null;
+  } catch (error) {
+    // Observability must never make a source or provider stage fail.
+    console.error(`[intelligence] Could not start ${stage} audit: ${errorMessage(error)}`);
+    return null;
+  }
+}
+
+async function finishIntelligenceRun(
+  db: ReturnType<typeof createDb>,
+  runId: string | null,
+  result: IntelligenceResult,
+  finishedAt: Date,
+): Promise<void> {
+  if (!runId) return;
+  try {
+    await db
+      .update(schema.intelligenceRuns)
+      .set({
+        finishedAt,
+        status: result.status,
+        metrics: {
+          processed: result.processed,
+          succeeded: result.succeeded,
+          failed: result.failed,
+          skipped: result.skipped,
+          durationMs: result.durationMs,
+        },
+        errors: result.errors.slice(0, 20),
+      })
+      .where(eq(schema.intelligenceRuns.id, runId));
+  } catch (error) {
+    console.error(`[intelligence] Could not finish audit ${runId}: ${errorMessage(error)}`);
+  }
+}
+
+async function recordProviderAttempt(
+  db: ReturnType<typeof createDb>,
+  runId: string | null,
+  stage: IntelligenceStageResult,
+  event: ProviderAttemptEvent,
+): Promise<void> {
+  if (!runId) return;
+  try {
+    await db.insert(schema.intelligenceAttempts).values({
+      runId,
+      stage,
+      articleId: event.articleId ?? null,
+      provider: "openai",
+      attempt: event.attempt,
+      status: event.status,
+      httpStatus: event.httpStatus ?? null,
+      errorMessage: event.errorMessage?.slice(0, 500) ?? null,
+      backoffMs: event.backoffMs,
+      durationMs: event.durationMs,
+    });
+  } catch (error) {
+    // Attempt telemetry is best effort and must never change provider behavior.
+    console.error(`[intelligence] Could not record ${stage} provider attempt: ${errorMessage(error)}`);
+  }
+}
+
+async function readArticleText(
+  article: { snapshotKey: string | null; excerpt: string | null; title: string },
+  snapshots: SnapshotStore | null,
+): Promise<string> {
+  if (snapshots && article.snapshotKey) {
+    try {
+      const bytes = await snapshots.get(article.snapshotKey);
+      if (bytes) {
+        const text = extractArticleText(new TextDecoder().decode(bytes));
+        if (text.length >= 80) return text;
+      }
+    } catch {
+      // A stale/missing snapshot should not prevent analysis of the retained
+      // feed excerpt. The failure is reflected by the shorter evidence input.
+    }
+  }
+  return [article.title, article.excerpt ?? ""].filter(Boolean).join("\n\n").trim();
+}
+
+async function activeTopics(db: ReturnType<typeof createDb>, topicSlug?: string) {
+  const topics = await db
+    .select()
+    .from(schema.topics)
+    .where(eq(schema.topics.status, "active"));
+  if (!topicSlug) return topics;
+  const selected = topics.filter((topic) => topic.slug === topicSlug);
+  if (selected.length === 0) {
+    const error = Object.assign(new Error(`Unknown active topic: ${topicSlug}`), {
+      code: "TOPIC_NOT_FOUND",
+    });
+    throw error;
+  }
+  return selected;
+}
+
+async function clusterTopic(
+  db: ReturnType<typeof createDb>,
+  topic: typeof schema.topics.$inferSelect,
+): Promise<IntelligenceResult> {
+  const startedAt = Date.now();
+  const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  const articleRows = await db
+    .select({
+      id: schema.articles.id,
+      title: schema.articles.title,
+      publishedAt: schema.articles.publishedAt,
+      outletId: schema.articles.outletId,
+      baselineLean: schema.outlets.baselineLean,
+      embedding: schema.articleEmbeddings.embedding,
+      dedupeOf: schema.articles.dedupeOf,
+    })
+    .from(schema.articles)
+    .innerJoin(schema.articleEmbeddings, eq(schema.articleEmbeddings.articleId, schema.articles.id))
+    .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
+    .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
+    .orderBy(desc(schema.articles.publishedAt))
+    .limit(400);
+
+  const articleIds = articleRows.map((article) => article.id);
+  const analysisRows = articleIds.length
+    ? await db
+        .select({
+          articleId: schema.analyses.articleId,
+          framingScore: schema.analyses.framingScore,
+          framingConfidence: schema.analyses.framingConfidence,
+          version: schema.analyses.version,
+          createdAt: schema.analyses.createdAt,
+        })
+        .from(schema.analyses)
+        .where(and(inArray(schema.analyses.articleId, articleIds), eq(schema.analyses.status, "ok")))
+        .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt))
+    : [];
+  const latestAnalysisByArticle = new Map<string, (typeof analysisRows)[number]>();
+  for (const analysis of analysisRows) {
+    if (!latestAnalysisByArticle.has(analysis.articleId)) latestAnalysisByArticle.set(analysis.articleId, analysis);
+  }
+
+  const clusterInput = articleRows.flatMap((article) => {
+    const embedding = parseEmbedding(article.embedding);
+    return embedding
+      ? [{ id: article.id, publishedAt: article.publishedAt, embedding }]
+      : [];
+  });
+  const clusters = clusterArticles(clusterInput, {
+    now: new Date(startedAt),
+    windowHours: LOOKBACK_HOURS,
+    similarityThreshold: CLUSTER_SIMILARITY_THRESHOLD,
+  });
+  const articleById = new Map(articleRows.map((article) => [article.id, article]));
+
+  const existingEvents = await db
+    .select({
+      id: schema.events.id,
+      title: schema.events.title,
+      firstSeenAt: schema.events.firstSeenAt,
+      lastUpdatedAt: schema.events.lastUpdatedAt,
+      isMajor: schema.events.isMajor,
+    })
+    .from(schema.events)
+    // Include older derived events while matching so a new report can extend
+    // a story whose previous article just aged out of the rolling window.
+    // The read path still filters stale major events before showing them.
+    .where(eq(schema.events.topicId, topic.id))
+    .orderBy(desc(schema.events.lastUpdatedAt))
+    .limit(1_000);
+  const existingEventIds = existingEvents.map((event) => event.id);
+  const existingMemberships = existingEventIds.length
+    ? await db
+        .select({ eventId: schema.eventArticles.eventId, articleId: schema.eventArticles.articleId })
+        .from(schema.eventArticles)
+        .where(inArray(schema.eventArticles.eventId, existingEventIds))
+    : [];
+  const membersByEvent = new Map<string, Set<string>>();
+  for (const membership of existingMemberships) {
+    const members = membersByEvent.get(membership.eventId) ?? new Set<string>();
+    members.add(membership.articleId);
+    membersByEvent.set(membership.eventId, members);
+  }
+
+  let succeeded = 0;
+  let failed = 0;
+  let skipped = articleRows.length - clusterInput.length;
+  const errors: string[] = [];
+  const claimedEvents = new Set<string>();
+
+  for (const cluster of clusters) {
+    const members = cluster.articleIds
+      .map((articleId) => articleById.get(articleId))
+      .filter((article): article is (typeof articleRows)[number] => Boolean(article));
+    if (members.length === 0) {
+      skipped += 1;
+      continue;
+    }
+
+    const overlaps = existingEvents
+      .map((event) => ({
+        event,
+        overlap: members.filter((article) => membersByEvent.get(event.id)?.has(article.id)).length,
+      }))
+      .filter(({ event, overlap }) => overlap > 0 && !claimedEvents.has(event.id))
+      .sort((a, b) => b.overlap - a.overlap || b.event.lastUpdatedAt.getTime() - a.event.lastUpdatedAt.getTime());
+    const primary = overlaps[0]?.event;
+    const secondary = overlaps.slice(1).map(({ event }) => event.id);
+    const eventTitle = members[0]?.title ?? topic.displayName;
+    const independentMembers = members.filter((article) => !article.dedupeOf);
+    const coverage = coverageForArticles(
+      independentMembers.map((article) => ({
+        baselineLean: article.baselineLean,
+        framingScore: latestAnalysisByArticle.get(article.id)?.framingScore,
+        framingConfidence: latestAnalysisByArticle.get(article.id)?.framingConfidence,
+        dedupeOf: article.dedupeOf,
+      })),
+    );
+    const independentOutlets = new Set(independentMembers.map((article) => article.outletId));
+    const isMajor = independentMembers.length >= 2 && independentOutlets.size >= 2;
+
+    let createdEventId: string | undefined;
+    try {
+      let eventId = primary?.id;
+      if (eventId) {
+        await db.batch([
+          db
+            .update(schema.events)
+            .set({
+              title: eventTitle,
+              firstSeenAt: cluster.firstSeenAt,
+              lastUpdatedAt: cluster.lastUpdatedAt,
+              coverageLeft: coverage?.left ?? null,
+              coverageCenter: coverage?.center ?? null,
+              coverageRight: coverage?.right ?? null,
+              isMajor,
+            })
+            .where(eq(schema.events.id, eventId)),
+          db.delete(schema.eventArticles).where(eq(schema.eventArticles.eventId, eventId)),
+          db.insert(schema.eventArticles).values(
+            members.map((article) => ({
+              eventId,
+              articleId: article.id,
+              similarity: cluster.similarities[article.id] ?? null,
+            })),
+          ),
+        ]);
+      } else {
+        const inserted = await db
+          .insert(schema.events)
+          .values({
+            topicId: topic.id,
+            title: eventTitle,
+            firstSeenAt: cluster.firstSeenAt,
+            lastUpdatedAt: cluster.lastUpdatedAt,
+            coverageLeft: coverage?.left ?? null,
+            coverageCenter: coverage?.center ?? null,
+            coverageRight: coverage?.right ?? null,
+            isMajor,
+          })
+          .returning({ id: schema.events.id });
+        eventId = inserted[0]?.id;
+        createdEventId = eventId;
+      }
+      if (!eventId) throw new Error("Event upsert returned no id");
+
+      if (createdEventId) {
+        await db.insert(schema.eventArticles).values(
+          members.map((article) => ({
+            eventId,
+            articleId: article.id,
+            similarity: cluster.similarities[article.id] ?? null,
+          })),
+        );
+      }
+      claimedEvents.add(eventId);
+      for (const secondaryId of secondary) {
+        claimedEvents.add(secondaryId);
+        await db.update(schema.events).set({ isMajor: false }).where(eq(schema.events.id, secondaryId));
+      }
+      succeeded += 1;
+    } catch (error) {
+      failed += 1;
+      if (createdEventId) {
+        try {
+          await db.delete(schema.events).where(eq(schema.events.id, createdEventId));
+        } catch (cleanupError) {
+          errors.push(`Cluster cleanup failed for ${createdEventId}: ${errorMessage(cleanupError)}`.slice(0, 500));
+        }
+      }
+      errors.push(`Cluster persistence failed for ${topic.slug}: ${errorMessage(error)}`.slice(0, 500));
+    }
+  }
+
+  return {
+    stage: "cluster",
+    topicSlug: topic.slug,
+    status: failed === 0 ? "ok" : succeeded > 0 ? "partial" : "failed",
+    processed: clusters.length,
+    succeeded,
+    failed,
+    skipped,
+    errors: errors.slice(0, 20),
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+async function analyzeTopic(
+  db: ReturnType<typeof createDb>,
+  topic: typeof schema.topics.$inferSelect,
+  apiKey: string,
+  modelId: string,
+  snapshots: SnapshotStore | null,
+  runId: string | null,
+): Promise<IntelligenceResult> {
+  const startedAt = Date.now();
+  const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  const articles = await db
+    .select({
+      id: schema.articles.id,
+      title: schema.articles.title,
+      excerpt: schema.articles.excerpt,
+      snapshotKey: schema.articles.snapshotKey,
+      outletName: schema.outlets.name,
+      sourceKind: schema.outlets.sourceKind,
+      dedupeOf: schema.articles.dedupeOf,
+    })
+    .from(schema.articles)
+    .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
+    .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
+    .orderBy(desc(schema.articles.publishedAt))
+    .limit(120);
+  const articleIds = articles.map((article) => article.id);
+  const targetMemberships = articleIds.length
+    ? await db
+        .select({ articleId: schema.eventArticles.articleId, eventId: schema.eventArticles.eventId })
+        .from(schema.eventArticles)
+        .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
+        .where(
+          and(
+            eq(schema.events.topicId, topic.id),
+            eq(schema.events.isMajor, true),
+            gte(schema.events.lastUpdatedAt, since),
+            inArray(schema.eventArticles.articleId, articleIds),
+          ),
+        )
+    : [];
+  const comparisonContextByArticle = new Map<string, string>();
+  const eventIds = [...new Set(targetMemberships.map((membership) => membership.eventId))];
+  if (eventIds.length > 0) {
+    const peerRows = await db
+      .select({
+        eventId: schema.eventArticles.eventId,
+        eventTitle: schema.events.title,
+        articleId: schema.eventArticles.articleId,
+        title: schema.articles.title,
+        excerpt: schema.articles.excerpt,
+        outletName: schema.outlets.name,
+        sourceKind: schema.outlets.sourceKind,
+        publishedAt: schema.articles.publishedAt,
+      })
+      .from(schema.eventArticles)
+      .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
+      .innerJoin(schema.articles, eq(schema.eventArticles.articleId, schema.articles.id))
+      .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
+      .where(and(inArray(schema.eventArticles.eventId, eventIds), isNull(schema.articles.dedupeOf)))
+      .orderBy(desc(schema.articles.publishedAt));
+    const rowsByEvent = new Map<string, typeof peerRows>();
+    for (const row of peerRows) {
+      const existing = rowsByEvent.get(row.eventId) ?? [];
+      existing.push(row);
+      rowsByEvent.set(row.eventId, existing);
+    }
+    for (const target of targetMemberships) {
+      const seenPeers = new Set<string>();
+      const peers = (rowsByEvent.get(target.eventId) ?? [])
+        .filter((peer) => peer.articleId !== target.articleId && !seenPeers.has(peer.articleId))
+        .filter((peer) => {
+          seenPeers.add(peer.articleId);
+          return true;
+        })
+        .slice(0, 4);
+      if (peers.length === 0) continue;
+      const context = [
+        `Story cluster: ${peers[0]?.eventTitle ?? "related reports"}`,
+        ...peers.map((peer) => `[${peer.articleId}] ${peer.outletName} (${peer.sourceKind}): ${peer.title}${peer.excerpt ? ` — ${peer.excerpt}` : ""}`),
+      ].join("\n");
+      const previous = comparisonContextByArticle.get(target.articleId);
+      comparisonContextByArticle.set(target.articleId, previous ? `${previous}\n${context}` : context);
+    }
+  }
+  const provider = createOpenAIAnalysisProvider({
+    apiKey,
+    modelId,
+    onAttempt: (event) => recordProviderAttempt(db, runId, "analyze", event),
+  });
+  const outcomes = await mapWithConcurrency(articles, ANALYSIS_CONCURRENCY, async (article) => {
+    let latest: Array<{
+      version: number;
+      status: "ok" | "failed";
+      promptVersion: string | null;
+      comparisonProse: string | null;
+    }>;
+    try {
+      latest = await db
+        .select({
+          version: schema.analyses.version,
+          status: schema.analyses.status,
+          promptVersion: schema.analyses.promptVersion,
+          comparisonProse: schema.analyses.comparisonProse,
+        })
+        .from(schema.analyses)
+        .where(eq(schema.analyses.articleId, article.id))
+        .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt))
+        .limit(1);
+    } catch (error) {
+      return {
+        processed: 1,
+        succeeded: 0,
+        failed: 1,
+        skipped: 0,
+        errors: [`Analysis preflight failed for ${article.id}: ${errorMessage(error)}`.slice(0, 500)],
+      };
+    }
+    if (!shouldRefreshAnalysis(latest[0], Boolean(comparisonContextByArticle.get(article.id)))) {
+      return { processed: 0, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
+    }
+
+    const version = (latest[0]?.version ?? 0) + 1;
+    try {
+      const articleText = await readArticleText(article, snapshots);
+      if (articleText.length < 40) {
+        return { processed: 1, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
+      }
+      const analysis = await analyzeArticle(
+        {
+          articleId: article.id,
+          articleText,
+          version,
+          modelId,
+          promptVersion: ANALYSIS_PROMPT_VERSION,
+          sourceContext: `${article.outletName} (${article.sourceKind})${article.dedupeOf ? `; known syndication of article ${article.dedupeOf}; treat this as secondary evidence, not independent corroboration` : ""}`,
+          comparisonContext: comparisonContextByArticle.get(article.id) ?? null,
+        },
+        provider,
+      );
+      await db.insert(schema.analyses).values({
+        articleId: article.id,
+        version: analysis.version,
+        framingScore: analysis.framingScore,
+        framingConfidence: analysis.framingConfidence,
+        framingLabel: framingLabel(analysis.framingScore),
+        panels: {
+          languageFindings: analysis.languageFindings,
+          qualityChecklist: analysis.qualityChecklist,
+        },
+        framingProse: analysis.framingProse,
+        comparisonProse: analysis.comparisonProse,
+        modelId: analysis.modelId,
+        promptVersion: analysis.promptVersion,
+        status: "ok",
+      });
+      return { processed: 1, succeeded: 1, failed: 0, skipped: 0, errors: [] as string[] };
+    } catch (error) {
+      const message = `Analysis failed for ${article.id}: ${errorMessage(error)}`;
+      const errors = [message.slice(0, 500)];
+      try {
+        await db.insert(schema.analyses).values({
+          articleId: article.id,
+          version,
+          framingScore: null,
+          framingConfidence: null,
+          framingLabel: null,
+          panels: null,
+          framingProse: null,
+          comparisonProse: null,
+          modelId,
+          promptVersion: ANALYSIS_PROMPT_VERSION,
+          status: "failed",
+        });
+      } catch (auditError) {
+        errors.push(`Analysis failure audit failed for ${article.id}: ${errorMessage(auditError)}`.slice(0, 500));
+      }
+      return { processed: 1, succeeded: 0, failed: 1, skipped: 0, errors };
+    }
+  });
+
+  const processed = outcomes.reduce((total, outcome) => total + outcome.processed, 0);
+  const succeeded = outcomes.reduce((total, outcome) => total + outcome.succeeded, 0);
+  const failed = outcomes.reduce((total, outcome) => total + outcome.failed, 0);
+  const skipped = outcomes.reduce((total, outcome) => total + outcome.skipped, 0);
+  const errors = outcomes.flatMap((outcome) => outcome.errors).slice(0, 20);
+
+  return {
+    stage: "analyze",
+    topicSlug: topic.slug,
+    status: failed === 0 ? "ok" : succeeded > 0 ? "partial" : "failed",
+    processed,
+    succeeded,
+    failed,
+    skipped,
+    errors: errors.slice(0, 20),
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+async function briefTopic(
+  db: ReturnType<typeof createDb>,
+  topic: typeof schema.topics.$inferSelect,
+  apiKey: string,
+  modelId: string,
+  snapshots: SnapshotStore | null,
+  runId: string | null,
+): Promise<IntelligenceResult> {
+  const startedAt = Date.now();
+  const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  const rows = await db
+    .select({
+      id: schema.articles.id,
+      title: schema.articles.title,
+      excerpt: schema.articles.excerpt,
+      publishedAt: schema.articles.publishedAt,
+      fetchedAt: schema.articles.fetchedAt,
+      snapshotKey: schema.articles.snapshotKey,
+      url: schema.articles.canonicalUrl,
+      outletId: schema.articles.outletId,
+      outletName: schema.outlets.name,
+      sourceKind: schema.outlets.sourceKind,
+      dedupeOf: schema.articles.dedupeOf,
+    })
+    .from(schema.articles)
+    .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
+    .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
+    .orderBy(desc(schema.articles.publishedAt))
+    .limit(60);
+  if (rows.length === 0) {
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+
+  const latestBriefing = await db
+    .select({
+      id: schema.briefings.id,
+      briefingDate: schema.briefings.briefingDate,
+      situationMd: schema.briefings.situationMd,
+      updatedAt: schema.briefings.updatedAt,
+      promptVersion: schema.briefings.promptVersion,
+    })
+    .from(schema.briefings)
+    .where(eq(schema.briefings.topicId, topic.id))
+    .orderBy(desc(schema.briefings.briefingDate), desc(schema.briefings.updatedAt))
+    .limit(1);
+  const previous = latestBriefing[0];
+  const independentRows = rows.filter((row) => !row.dedupeOf);
+  const independentIds = independentArticleIds(rows);
+  const latestAnalysisUpdate = independentIds.length === 0
+    ? []
+    : await db
+        .select({ createdAt: schema.analyses.createdAt })
+        .from(schema.analyses)
+        .where(and(inArray(schema.analyses.articleId, independentIds), eq(schema.analyses.status, "ok")))
+        .orderBy(desc(schema.analyses.createdAt))
+        .limit(1);
+  const latestArticleFetchedAt = independentRows.reduce<Date | null>(
+    (latest, row) => !latest || row.fetchedAt > latest ? row.fetchedAt : latest,
+    null,
+  );
+  const newRows = previous
+    ? independentRows.filter((row) => row.fetchedAt > previous.updatedAt)
+    : independentRows;
+  const newMajorEvents = previous
+    ? await db
+        .select({ id: schema.events.id })
+        .from(schema.events)
+        .where(and(
+          eq(schema.events.topicId, topic.id),
+          eq(schema.events.isMajor, true),
+          gt(schema.events.lastUpdatedAt, previous.updatedAt),
+          gte(schema.events.lastUpdatedAt, since),
+        ))
+        .limit(20)
+    : [];
+  if (!shouldRefreshBriefing(
+    previous,
+    latestArticleFetchedAt,
+    latestAnalysisUpdate[0]?.createdAt,
+    {
+      now: new Date(startedAt),
+      currentBriefingDate: new Date(startedAt).toISOString().slice(0, 10),
+      newArticleCount: newRows.length,
+      newOutletCount: new Set(newRows.map((row) => row.outletId)).size,
+      newMajorEventCount: newMajorEvents.length,
+    },
+  )) {
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+  const previousDeltas = previous
+    ? await db
+        .select({
+          direction: schema.deltas.direction,
+          statement: schema.deltas.statement,
+          sourceArticleIds: schema.deltas.sourceArticleIds,
+        })
+        .from(schema.deltas)
+        .where(eq(schema.deltas.briefingId, previous.id))
+        .orderBy(schema.deltas.rank)
+    : [];
+  const previousBriefing = previous
+    ? [
+        previous.situationMd,
+        previousDeltas.length > 0
+          ? `Previous deltas (comparison baseline only):\n${previousDeltas
+              .map(
+                (delta) =>
+                  `- ${delta.direction.toUpperCase()}: ${delta.statement} (evidence: ${delta.sourceArticleIds.join(", ") || "none"})`,
+              )
+              .join("\n")}`
+          : "",
+      ].filter(Boolean).join("\n\n")
+    : null;
+  const analysisRows = await db
+    .select({
+      articleId: schema.analyses.articleId,
+      framingScore: schema.analyses.framingScore,
+      framingConfidence: schema.analyses.framingConfidence,
+      framingProse: schema.analyses.framingProse,
+      comparisonProse: schema.analyses.comparisonProse,
+      panels: schema.analyses.panels,
+      version: schema.analyses.version,
+      createdAt: schema.analyses.createdAt,
+    })
+    .from(schema.analyses)
+    .where(and(inArray(schema.analyses.articleId, rows.map((row) => row.id)), eq(schema.analyses.status, "ok")))
+    .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt));
+  const latestAnalysisByArticle = new Map<string, (typeof analysisRows)[number]>();
+  for (const analysis of analysisRows) {
+    if (!latestAnalysisByArticle.has(analysis.articleId)) {
+      latestAnalysisByArticle.set(analysis.articleId, analysis);
+    }
+  }
+  const eventMembershipRows = await db
+    .select({
+      eventId: schema.eventArticles.eventId,
+      eventTitle: schema.events.title,
+      articleId: schema.eventArticles.articleId,
+      coverageLeft: schema.events.coverageLeft,
+      coverageCenter: schema.events.coverageCenter,
+      coverageRight: schema.events.coverageRight,
+      lastUpdatedAt: schema.events.lastUpdatedAt,
+    })
+    .from(schema.eventArticles)
+    .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
+    .where(
+      and(
+        eq(schema.events.topicId, topic.id),
+        eq(schema.events.isMajor, true),
+        gte(schema.events.lastUpdatedAt, since),
+        inArray(schema.eventArticles.articleId, rows.map((row) => row.id)),
+      ),
+    )
+    .orderBy(desc(schema.events.lastUpdatedAt));
+  const eventRowsById = new Map<string, typeof eventMembershipRows>();
+  for (const row of eventMembershipRows) {
+    const existing = eventRowsById.get(row.eventId) ?? [];
+    existing.push(row);
+    eventRowsById.set(row.eventId, existing);
+  }
+  const eventByArticle = new Map<string, BriefingEvidence["event"]>();
+  for (const eventRows of eventRowsById.values()) {
+    const first = eventRows[0];
+    if (!first) continue;
+    const memberArticles = eventRows
+      .map((eventRow) => rows.find((article) => article.id === eventRow.articleId))
+      .filter((article): article is (typeof rows)[number] => Boolean(article));
+    const event = {
+      id: first.eventId,
+      title: first.eventTitle,
+      sourceCount: new Set(memberArticles.filter((article) => !article.dedupeOf).map((article) => article.outletId)).size,
+      coverage: first.coverageLeft !== null && first.coverageCenter !== null && first.coverageRight !== null
+        ? { left: first.coverageLeft, center: first.coverageCenter, right: first.coverageRight }
+        : null,
+    };
+    for (const article of memberArticles) {
+      if (!eventByArticle.has(article.id)) eventByArticle.set(article.id, event);
+    }
+  }
+  const orderedRows = prioritizeBriefingRows(rows, eventByArticle);
+  const sourceTextByArticle = new Map<string, string>();
+  const sourceTextRows = orderedRows.slice(0, MAX_BRIEFING_SOURCE_TEXTS);
+  const sourceTextResults = snapshots
+    ? await Promise.all(sourceTextRows.map(async (row) => [row.id, await readArticleText(row, snapshots)] as const))
+    : [];
+  for (const [articleId, articleText] of sourceTextResults) {
+    if (articleText.length >= 40) {
+      sourceTextByArticle.set(articleId, articleText.slice(0, BRIEFING_SOURCE_TEXT_LIMIT));
+    }
+  }
+  const provider = createOpenAIBriefingProvider({
+    apiKey,
+    modelId,
+    onAttempt: (event) => recordProviderAttempt(db, runId, "brief", event),
+  });
+  const evidence: BriefingEvidence[] = orderedRows.map((row) => {
+    const analysis = latestAnalysisByArticle.get(row.id);
+    const panels = isRecord(analysis?.panels) ? analysis.panels : null;
+    const quality = qualityChecklistSchema.safeParse(panels?.qualityChecklist);
+    const language = languageFindingsSchema.safeParse(panels?.languageFindings);
+    return {
+      id: row.id,
+      title: row.title,
+      outletName: row.outletName,
+      sourceKind: row.sourceKind as SourceKind,
+      dedupeOf: row.dedupeOf,
+      excerpt: row.excerpt,
+      publishedAt: row.publishedAt.toISOString(),
+      url: row.url,
+      articleText: sourceTextByArticle.get(row.id) ?? null,
+      analysis: analysis?.framingScore !== null && analysis?.framingScore !== undefined
+        && analysis.framingConfidence !== null && analysis.framingConfidence !== undefined
+        && analysis.framingProse
+        ? {
+            framingScore: analysis.framingScore,
+            framingConfidence: analysis.framingConfidence,
+            framingProse: analysis.framingProse,
+            comparisonProse: analysis.comparisonProse,
+            quality: quality.success
+              ? {
+                  grade: quality.data.grade,
+                  cautions: quality.data.items
+                    .filter((item) => item.status !== "pass")
+                    .map((item) => item.text)
+                    .slice(0, 6),
+                }
+              : null,
+            language: language.success
+              ? {
+                  overallLabel: language.data.overallLabel,
+                  emotionalLevel: language.data.emotionalLanguage.level,
+                }
+              : null,
+          }
+        : null,
+      event: eventByArticle.get(row.id) ?? null,
+    };
+  });
+  const briefingDate = new Date().toISOString().slice(0, 10);
+
+  try {
+    const generated = await provider({
+      topicName: topic.displayName,
+      briefingDate,
+      evidence,
+      previousBriefing,
+    });
+    if (!isRecord(generated) || typeof generated.situationMd !== "string" || !Array.isArray(generated.deltas)) {
+      throw new Error("Briefing provider returned an invalid object");
+    }
+    const deltas = generated.deltas.map((delta, index) => ({
+      ...(isRecord(delta) ? delta : {}),
+      rank: isRecord(delta) && typeof delta.rank === "number" ? delta.rank : index,
+    })) as Array<{ rank: number; direction: "up" | "down" | "flat" | "new"; statement: string; sourceArticleIds: string[] }>;
+    const draft = validateBriefingDraft(
+      {
+        topicId: topic.id,
+        briefingDate,
+        situationMd: generated.situationMd,
+        deltas,
+        modelId,
+        promptVersion: BRIEFING_PROMPT_VERSION,
+      },
+      evidence.map((article) => article.id),
+      evidence.map((article) => ({ id: article.id, url: article.url })),
+    );
+
+    const updateBriefing = (briefingId: string) => db
+      .update(schema.briefings)
+      .set({
+        situationMd: draft.situationMd,
+        modelId: draft.modelId,
+        promptVersion: draft.promptVersion,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.briefings.id, briefingId));
+    const deleteDeltas = (briefingId: string) => db
+      .delete(schema.deltas)
+      .where(eq(schema.deltas.briefingId, briefingId));
+    const insertDeltas = (briefingId: string) => db
+      .insert(schema.deltas)
+      .values(
+        draft.deltas.map((delta) => ({
+          briefingId,
+          direction: delta.direction,
+          statement: delta.statement,
+          sourceArticleIds: delta.sourceArticleIds,
+          rank: delta.rank,
+        })),
+      );
+    const replaceExistingBriefing = async (briefingId: string): Promise<void> => {
+      if (draft.deltas.length > 0) {
+        await db.batch([updateBriefing(briefingId), deleteDeltas(briefingId), insertDeltas(briefingId)]);
+      } else {
+        await db.batch([updateBriefing(briefingId), deleteDeltas(briefingId)]);
+      }
+    };
+
+    // Most refreshes update the current day's row. Neon HTTP's batch API
+    // executes these statements atomically, so a failed delta replacement
+    // cannot leave a new situation paired with old or missing deltas.
+    const currentBriefingId = previous?.briefingDate === briefingDate ? previous.id : null;
+    if (currentBriefingId) {
+      await replaceExistingBriefing(currentBriefingId);
+    } else {
+      // Supply the id ourselves so a first-day revision can be cleaned up
+      // safely if its delta batch fails. onConflictDoNothing lets a concurrent
+      // creator fall through to the existing-row replacement path below.
+      const candidateId = crypto.randomUUID();
+      const inserted = await db
+        .insert(schema.briefings)
+        .values({
+          id: candidateId,
+          topicId: draft.topicId,
+          briefingDate: draft.briefingDate,
+          situationMd: draft.situationMd,
+          modelId: draft.modelId,
+          promptVersion: draft.promptVersion,
+        })
+        .onConflictDoNothing({ target: [schema.briefings.topicId, schema.briefings.briefingDate] })
+        .returning({ id: schema.briefings.id });
+      if (inserted[0]?.id) {
+        try {
+          if (draft.deltas.length > 0) {
+            await db.batch([deleteDeltas(candidateId), insertDeltas(candidateId)]);
+          }
+        } catch (deltaError) {
+          // This id was inserted by this execution, so cleanup cannot remove
+          // a concurrent successful briefing.
+          try {
+            await db.delete(schema.briefings).where(eq(schema.briefings.id, candidateId));
+          } catch (cleanupError) {
+            console.error(`[intelligence] Could not clean up incomplete briefing ${candidateId}: ${errorMessage(cleanupError)}`);
+          }
+          throw deltaError;
+        }
+      } else {
+        const existing = await db
+          .select({ id: schema.briefings.id })
+          .from(schema.briefings)
+          .where(and(
+            eq(schema.briefings.topicId, draft.topicId),
+            eq(schema.briefings.briefingDate, draft.briefingDate),
+          ))
+          .limit(1);
+        const existingId = existing[0]?.id;
+        if (!existingId) throw new Error("Briefing insert conflicted but no existing row was found");
+        await replaceExistingBriefing(existingId);
+      }
+    }
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "failed",
+      processed: 1,
+      succeeded: 0,
+      failed: 1,
+      skipped: 0,
+      errors: [`Briefing failed for ${topic.slug}: ${errorMessage(error)}`.slice(0, 500)],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+}
+
+export async function runIntelligence(
+  bindings: IntelligenceBindings,
+  stage: IntelligenceStage,
+  topicSlug?: string,
+): Promise<IntelligenceResult[]> {
+  const databaseUrl = bindings.DATABASE_URL ?? process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error("DATABASE_URL is not set");
+  const apiKey = (bindings.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const modelId = bindings.LLM_MODEL ?? process.env.LLM_MODEL ?? "gpt-5-mini";
+  const db = createDb(databaseUrl);
+  const topics = await activeTopics(db, topicSlug);
+  const snapshots = createSnapshotReader(bindings.SNAPSHOT_BUCKET);
+  const results: IntelligenceResult[] = [];
+
+  const runStage = async (
+    topic: typeof topics[number],
+    stageName: IntelligenceStageResult,
+    operation: (runId: string | null) => Promise<IntelligenceResult>,
+  ): Promise<IntelligenceResult> => {
+    const startedAt = new Date();
+    const runId = await startIntelligenceRun(db, topic.id, stageName, modelId, startedAt);
+    let result: IntelligenceResult;
+    try {
+      result = await operation(runId);
+    } catch (error) {
+      result = failedStageResult(stageName, topic.slug, startedAt.getTime(), error);
+    }
+    await finishIntelligenceRun(db, runId, result, new Date());
+    return result;
+  };
+
+  for (const topic of topics) {
+    if (stage === "cluster" || stage === "all") {
+      results.push(await runStage(topic, "cluster", () => clusterTopic(db, topic)));
+    }
+    if (stage === "analyze" || stage === "all") {
+      results.push(await runStage(topic, "analyze", (runId) => {
+        requireOpenAI(apiKey);
+        return analyzeTopic(db, topic, apiKey, modelId, snapshots, runId);
+      }));
+    }
+    if (stage === "brief" || stage === "all") {
+      results.push(await runStage(topic, "brief", (runId) => {
+        requireOpenAI(apiKey);
+        return briefTopic(db, topic, apiKey, modelId, snapshots, runId);
+      }));
+    }
+  }
+  return results;
+}

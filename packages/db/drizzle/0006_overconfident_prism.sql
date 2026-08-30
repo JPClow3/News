@@ -1,0 +1,2 @@
+ALTER TABLE "articles" DROP CONSTRAINT "articles_canonical_url_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "articles_topic_canonical_url_uq" ON "articles" USING btree ("topic_id","canonical_url");

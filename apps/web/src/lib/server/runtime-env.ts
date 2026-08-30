@@ -3,6 +3,8 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 export type RuntimeBindings = {
   DATABASE_URL?: string;
   OPENAI_API_KEY?: string;
+  NEWS_API_KEY?: string;
+  LLM_MODEL?: string;
   CRON_SECRET?: string;
   SNAPSHOT_BUCKET?: unknown;
 };
@@ -16,6 +18,8 @@ export function getRuntimeBindings(): RuntimeBindings {
   const bindings: RuntimeBindings = {
     DATABASE_URL: process.env.DATABASE_URL,
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    NEWS_API_KEY: process.env.NEWS_API_KEY,
+    LLM_MODEL: process.env.LLM_MODEL,
     CRON_SECRET: process.env.CRON_SECRET,
   };
 
@@ -30,6 +34,10 @@ export function getRuntimeBindings(): RuntimeBindings {
       (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL;
     bindings.OPENAI_API_KEY =
       (env.OPENAI_API_KEY as string | undefined) ?? bindings.OPENAI_API_KEY;
+    bindings.NEWS_API_KEY =
+      (env.NEWS_API_KEY as string | undefined) ?? bindings.NEWS_API_KEY;
+    bindings.LLM_MODEL =
+      (env.LLM_MODEL as string | undefined) ?? bindings.LLM_MODEL;
     bindings.CRON_SECRET =
       (env.CRON_SECRET as string | undefined) ?? bindings.CRON_SECRET;
     bindings.SNAPSHOT_BUCKET = env.SNAPSHOT_BUCKET;

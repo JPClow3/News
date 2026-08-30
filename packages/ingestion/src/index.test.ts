@@ -4,6 +4,7 @@ import { createStubEmbedder } from "./embeddings";
 import {
   runIngestForAllTopics,
   runIngestForTopic,
+  selectBackfillCandidates,
   type FeedCacheRecord,
   type IngestDatabase,
   type OutletRecord,
@@ -44,7 +45,7 @@ type State = {
 function makeFakeDb(seed: {
   outlets?: OutletRecord[];
   topics?: TopicRecord[];
-} = {}): IngestDatabase & { state: State; counters: { inserted: number; embedded: number; snapshotsWritten: number } } {
+} = {}): IngestDatabase & { state: State; counters: { inserted: number; embedded: number; snapshotsWritten: number; contentUpdates: number } } {
   const state: State = {
     outlets: seed.outlets ?? [
       { id: "outlet-reuters", name: "Reuters", domain: "reuters.com", baselineLean: -8, baselineSource: "allsides-2026-01", baselineConfidence: 88 },
@@ -57,7 +58,7 @@ function makeFakeDb(seed: {
     feedCache: new Map(),
     ingestRuns: [],
   };
-  const counters = { inserted: 0, embedded: 0, snapshotsWritten: 0 };
+  const counters = { inserted: 0, embedded: 0, snapshotsWritten: 0, contentUpdates: 0 };
   let nextId = 1;
 
   return {
@@ -69,13 +70,14 @@ function makeFakeDb(seed: {
     async getOutletByDomain(domain) {
       return state.outlets.find((o) => o.domain === domain) ?? null;
     },
-    async createOutlet({ name, domain }) {
+    async createOutlet({ name, domain, sourceKind = "publisher" }) {
       const existing = state.outlets.find((o) => o.domain === domain);
       if (existing) return existing;
       const outlet = {
         id: `outlet-${nextId++}`,
         name,
         domain,
+        sourceKind,
         baselineLean: null,
         baselineSource: null,
         baselineConfidence: null,
@@ -84,14 +86,25 @@ function makeFakeDb(seed: {
       return outlet;
     },
     async listRecentArticles(topicId, since) {
-      return state.articles
+      const recent = state.articles
         .filter((a) => a.topicId === topicId && a.publishedAt.getTime() >= since.getTime())
-        .map((a) => ({ id: a.id, title: a.title, canonicalUrl: a.canonicalUrl }));
+        .map((a) => ({
+          id: a.id,
+          title: a.title,
+          canonicalUrl: a.canonicalUrl,
+          publishedAt: a.publishedAt,
+          snapshotKey: a.snapshotKey,
+          excerpt: a.excerpt,
+          wordCount: a.wordCount,
+          dedupeOf: a.dedupeOf,
+          hasEmbedding: state.embeddings.some((embedding) => embedding.articleId === a.id),
+        }));
+      return recent;
     },
     async insertArticle(row) {
-      if (state.articles.find((a) => a.canonicalUrl === row.canonicalUrl)) {
+      if (state.articles.find((a) => a.topicId === row.topicId && a.canonicalUrl === row.canonicalUrl)) {
         return {
-          id: state.articles.find((a) => a.canonicalUrl === row.canonicalUrl)!.id,
+          id: state.articles.find((a) => a.topicId === row.topicId && a.canonicalUrl === row.canonicalUrl)!.id,
           inserted: false,
         };
       }
@@ -101,7 +114,7 @@ function makeFakeDb(seed: {
       return { id, inserted: true };
     },
     async insertSyndication(row) {
-      if (state.articles.find((a) => a.canonicalUrl === row.canonicalUrl)) {
+      if (state.articles.find((a) => a.topicId === row.topicId && a.canonicalUrl === row.canonicalUrl)) {
         return null;
       }
       const id = `art-${nextId++}`;
@@ -118,6 +131,13 @@ function makeFakeDb(seed: {
       if (target) {
         target.snapshotKey = key;
         counters.snapshotsWritten += 1;
+      }
+    },
+    async updateArticleContent(articleId, content) {
+      const target = state.articles.find((a) => a.id === articleId);
+      if (target) {
+        counters.contentUpdates += 1;
+        Object.assign(target, content);
       }
     },
     async upsertEmbedding(articleId, embedding, model) {
@@ -209,6 +229,27 @@ const fakeFetcher = {
 /* ── Tests ──────────────────────────────────────────────────────── */
 
 describe("runIngestForTopic (e2e)", () => {
+  it("selects backfill work fairly across outlets", () => {
+    const incomplete = (id: string, outletId: string) => ({
+      id,
+      title: id,
+      canonicalUrl: `https://${id}.example/article`,
+      outletId,
+      snapshotKey: null,
+      dedupeOf: null,
+    });
+    const rows = [
+      incomplete("a1", "outlet-a"),
+      incomplete("a2", "outlet-a"),
+      incomplete("a3", "outlet-a"),
+      incomplete("b1", "outlet-b"),
+      incomplete("b2", "outlet-b"),
+      incomplete("c1", "outlet-c"),
+    ];
+
+    expect(selectBackfillCandidates(rows, 4).map((row) => row.id)).toEqual(["a1", "b1", "c1", "a2"]);
+  });
+
   it("inserts unique stories, marks syndications, writes snapshots, embeds", async () => {
     const db = makeFakeDb();
     const snapshotStore = new InMemorySnapshotStore();
@@ -233,6 +274,124 @@ describe("runIngestForTopic (e2e)", () => {
     expect(syndications).toHaveLength(1);
   });
 
+  it("reserves all headlines before bounded article enrichment begins", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    let activeFetches = 0;
+    let maxActiveFetches = 0;
+    let reservedWhenEnrichmentStarted = 0;
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Ukraine reports overnight power disruption</title><link>https://source-one.example/ukraine-power</link><pubDate>Sun, 30 Aug 2026 10:00:00 +0000</pubDate></item>
+      <item><title>Ukraine officials publish a new aid corridor update</title><link>https://source-two.example/ukraine-aid</link><pubDate>Sun, 30 Aug 2026 09:00:00 +0000</pubDate></item>
+      <item><title>Ukraine parliament debates emergency reconstruction funds</title><link>https://source-three.example/ukraine-funds</link><pubDate>Sun, 30 Aug 2026 08:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/concurrent.xml"], keywords: ["ukraine"] },
+      },
+      {
+        db,
+        feedConcurrency: 2,
+        fetcher: {
+          async fetchText() {
+            return feed;
+          },
+          async fetchHtml(url) {
+            if (activeFetches === 0) reservedWhenEnrichmentStarted = db.state.articles.length;
+            activeFetches += 1;
+            maxActiveFetches = Math.max(maxActiveFetches, activeFetches);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            activeFetches -= 1;
+            return `<article><p>Durable article evidence for ${url}. Officials published enough detail for a reliable briefing.</p></article>`;
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore,
+      },
+    );
+
+    expect(result.inserted).toBe(3);
+    expect(result.articleFetchFailures).toBe(0);
+    expect(reservedWhenEnrichmentStarted).toBe(3);
+    expect(maxActiveFetches).toBe(2);
+    expect(activeFetches).toBe(0);
+    expect(snapshotStore.size()).toBe(3);
+  });
+
+  it("defers excess fresh enrichment without dropping durable headlines", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>${Array.from({ length: 42 }, (_, index) => `
+      <item><title>Ukraine development sector-a${index}x milestone-b${index}x verified</title><link>https://source-${index}.example/ukraine-${index}</link><pubDate>Sun, 30 Aug 2026 10:00:00 +0000</pubDate></item>`).join("")}
+    </channel></rss>`;
+
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/high-volume.xml"], keywords: ["ukraine"] },
+      },
+      {
+        db,
+        feedConcurrency: 4,
+        now: () => new Date("2026-08-30T12:00:00Z"),
+        fetcher: {
+          async fetchText() {
+            return feed;
+          },
+          async fetchHtml(url) {
+            return `<article><p>Durable article evidence for ${url}. Officials published enough detail for a reliable briefing.</p></article>`;
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore,
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "partial",
+      fetched: 42,
+      inserted: 42,
+      articleEnrichmentDeferred: 2,
+      snapshots: 40,
+      embedded: 40,
+    });
+    expect(db.state.articles).toHaveLength(42);
+    expect(db.state.articles.filter((article) => article.snapshotKey === null)).toHaveLength(2);
+    expect(snapshotStore.size()).toBe(40);
+  });
+
+  it("retains source evidence when embedding enrichment is unavailable", async () => {
+    const db = makeFakeDb();
+    let embedCalls = 0;
+    const result = await runIngestForTopic(makeTopic(), {
+      db,
+      fetcher: fakeFetcher,
+      embedder: {
+        async embed() {
+          embedCalls += 1;
+          throw new Error("embedding provider unavailable");
+        },
+        async embedBatch() {
+          embedCalls += 1;
+          throw new Error("embedding provider unavailable");
+        },
+      },
+      snapshotStore: new InMemorySnapshotStore(),
+      skipEmbeddings: true,
+    });
+
+    expect(result).toMatchObject({
+      status: "partial",
+      inserted: 2,
+      embedded: 0,
+      embeddingFailures: 2,
+    });
+    expect(embedCalls).toBe(0);
+    expect(db.state.articles).toHaveLength(3);
+  });
+
   it("dedupes by canonical URL on second run", async () => {
     const db = makeFakeDb();
     const snapshotStore = new InMemorySnapshotStore();
@@ -251,6 +410,207 @@ describe("runIngestForTopic (e2e)", () => {
     // All 3 URLs are already in the DB from the first run → all deduped.
     expect(second.inserted).toBe(0);
     expect(second.deduped).toBe(3);
+  });
+
+  it("retains the same publisher article independently for another topic", async () => {
+    const db = makeFakeDb();
+    const deps = {
+      db,
+      fetcher: fakeFetcher,
+      embedder: createStubEmbedder(),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-29T13:00:00Z"),
+    };
+    const first = await runIngestForTopic(makeTopic(), deps);
+    const second = await runIngestForTopic(
+      { ...makeTopic("energy-transition"), id: "topic-2" },
+      deps,
+    );
+
+    expect(first.inserted).toBe(2);
+    expect(second.inserted).toBe(2);
+    expect(db.state.articles.filter((article) => article.topicId === "topic-1")).toHaveLength(3);
+    expect(db.state.articles.filter((article) => article.topicId === "topic-2")).toHaveLength(3);
+  });
+
+  it("isolates an item write failure and continues with later feed items", async () => {
+    const db = makeFakeDb();
+    const insertArticle = db.insertArticle.bind(db);
+    db.insertArticle = async (row) => {
+      if (row.canonicalUrl.endsWith("/drones-ukraine")) {
+        throw new Error("temporary article write failure");
+      }
+      return insertArticle(row);
+    };
+    const result = await runIngestForTopic(makeTopic(), {
+      db,
+      fetcher: fakeFetcher,
+      embedder: createStubEmbedder(),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-26T06:00:00Z"),
+    });
+    expect(result.status).toBe("partial");
+    expect(result.itemFailures).toBe(1);
+    expect(result.inserted).toBe(2);
+    expect(db.state.articles.some((article) => article.canonicalUrl.includes("pokrovsk"))).toBe(true);
+  });
+
+  it("replays a fresh feed after an item write failure instead of accepting a 304", async () => {
+    const db = makeFakeDb();
+    const replayFeed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Ukraine cabinet approves emergency grid plan</title><link>https://www.reuters.com/world/europe/grid-plan</link><pubDate>Mon, 26 Aug 2026 04:30:00 +0000</pubDate></item>
+      <item><title>Pokrovsk front largely unchanged, say Ukrainian officials</title><link>https://www.bbc.com/news/world-europe-pokrovsk/</link><pubDate>Mon, 26 Aug 2026 05:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const validators: Array<string | null> = [];
+    let feedCalls = 0;
+    let failFirstInsert = true;
+    const insertArticle = db.insertArticle.bind(db);
+    db.insertArticle = async (row) => {
+      if (failFirstInsert && row.canonicalUrl.endsWith("/grid-plan")) {
+        failFirstInsert = false;
+        throw new Error("temporary article write failure");
+      }
+      return insertArticle(row);
+    };
+
+    const deps = {
+      db,
+      fetcher: {
+        async fetchText() { throw new Error("unexpected legacy feed request"); },
+        async fetchFeed(_url: string, requestValidators?: { etag?: string | null }) {
+          feedCalls += 1;
+          validators.push(requestValidators?.etag ?? null);
+          if (requestValidators?.etag === "feed-v1") {
+            return { status: 304, body: null, etag: "feed-v1", lastModified: null };
+          }
+          return { status: 200, body: replayFeed, etag: "feed-v1", lastModified: null };
+        },
+        async fetchHtml(url: string) { return fakeFetcher.fetchHtml(url); },
+      },
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-26T06:00:00Z"),
+    };
+
+    const first = await runIngestForTopic(makeTopic(), deps);
+    const second = await runIngestForTopic(makeTopic(), deps);
+
+    expect(first.itemFailures).toBe(1);
+    expect(second.inserted).toBe(1);
+    expect(feedCalls).toBe(2);
+    expect(validators).toEqual([null, null]);
+    expect(db.state.articles.some((article) => article.canonicalUrl.endsWith("/grid-plan"))).toBe(true);
+  });
+
+  it("replays when an article insert returns no durable record", async () => {
+    const db = makeFakeDb();
+    const replayFeed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Ukraine cabinet approves emergency grid plan</title><link>https://www.reuters.com/world/europe/grid-plan</link><pubDate>Mon, 26 Aug 2026 04:30:00 +0000</pubDate></item>
+      <item><title>Pokrovsk front largely unchanged, say Ukrainian officials</title><link>https://www.bbc.com/news/world-europe-pokrovsk/</link><pubDate>Mon, 26 Aug 2026 05:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const validators: Array<string | null> = [];
+    let returnNullOnce = true;
+    const insertArticle = db.insertArticle.bind(db);
+    db.insertArticle = async (row) => {
+      if (returnNullOnce && row.canonicalUrl.endsWith("/grid-plan")) {
+        returnNullOnce = false;
+        return null;
+      }
+      return insertArticle(row);
+    };
+
+    const deps = {
+      db,
+      fetcher: {
+        async fetchText() { throw new Error("unexpected legacy feed request"); },
+        async fetchFeed(_url: string, requestValidators?: { etag?: string | null }) {
+          validators.push(requestValidators?.etag ?? null);
+          if (requestValidators?.etag === "feed-v1") {
+            return { status: 304, body: null, etag: "feed-v1", lastModified: null };
+          }
+          return { status: 200, body: replayFeed, etag: "feed-v1", lastModified: null };
+        },
+        async fetchHtml(url: string) { return fakeFetcher.fetchHtml(url); },
+      },
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-26T06:00:00Z"),
+    };
+
+    const first = await runIngestForTopic(makeTopic(), deps);
+    const second = await runIngestForTopic(makeTopic(), deps);
+
+    expect(first.itemFailures).toBe(1);
+    expect(second.inserted).toBe(1);
+    expect(validators).toEqual([null, null]);
+    expect(db.state.articles.some((article) => article.canonicalUrl.endsWith("/grid-plan"))).toBe(true);
+  });
+
+  it("replays when a syndication insert returns no durable record", async () => {
+    const db = makeFakeDb();
+    const replayFeed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Russia launches overnight drone barrage on western Ukraine</title><link>https://www.reuters.com/world/europe/drones-ukraine</link><pubDate>Mon, 26 Aug 2026 04:30:00 +0000</pubDate></item>
+      <item><title>Russia launches overnight drone barrage on western Ukraine | Reuters wire copy</title><link>https://apnews.com/article/ukraine-drones-reuters-wire</link><pubDate>Mon, 26 Aug 2026 04:35:00 +0000</pubDate></item>
+      <item><title>Pokrovsk front largely unchanged, say Ukrainian officials</title><link>https://www.bbc.com/news/world-europe-pokrovsk</link><pubDate>Mon, 26 Aug 2026 05:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const validators: Array<string | null> = [];
+    let returnNullOnce = true;
+    const insertSyndication = db.insertSyndication.bind(db);
+    db.insertSyndication = async (row) => {
+      if (returnNullOnce && row.canonicalUrl.includes("apnews.com")) {
+        returnNullOnce = false;
+        return null;
+      }
+      return insertSyndication(row);
+    };
+
+    const deps = {
+      db,
+      fetcher: {
+        async fetchText() { throw new Error("unexpected legacy feed request"); },
+        async fetchFeed(_url: string, requestValidators?: { etag?: string | null }) {
+          validators.push(requestValidators?.etag ?? null);
+          if (requestValidators?.etag === "feed-v1") {
+            return { status: 304, body: null, etag: "feed-v1", lastModified: null };
+          }
+          return { status: 200, body: replayFeed, etag: "feed-v1", lastModified: null };
+        },
+        async fetchHtml(url: string) { return fakeFetcher.fetchHtml(url); },
+      },
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-26T06:00:00Z"),
+    };
+
+    const first = await runIngestForTopic(makeTopic(), deps);
+    const second = await runIngestForTopic(makeTopic(), deps);
+
+    expect(first.itemFailures).toBe(1);
+    expect(second.deduped).toBe(3);
+    expect(validators).toEqual([null, null]);
+    expect(db.state.articles.filter((article) => article.dedupeOf !== null)).toHaveLength(1);
+  });
+
+  it("does not collapse recurring headlines outside the syndication time window", async () => {
+    const db = makeFakeDb();
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Russia launches overnight drone barrage on western Ukraine</title><link>https://www.reuters.com/world/europe/drones-day-one</link><pubDate>Mon, 25 Aug 2026 04:30:00 +0000</pubDate></item>
+      <item><title>Russia launches overnight drone barrage on western Ukraine</title><link>https://apnews.com/article/drones-day-five</link><pubDate>Sat, 29 Aug 2026 04:30:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const result = await runIngestForTopic(makeTopic(), {
+      db,
+      fetcher: {
+        async fetchText() { return feed; },
+        async fetchHtml(url) { return `<article><p>Separate report text for ${url}, with enough context to retain this update as evidence.</p></article>`; },
+      },
+      embedder: createStubEmbedder(),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-29T13:00:00Z"),
+    });
+
+    expect(result.inserted).toBe(2);
+    expect(result.deduped).toBe(0);
+    expect(db.state.articles.every((article) => article.dedupeOf === null)).toBe(true);
   });
 
   it("skips items with no keyword match", async () => {
@@ -345,7 +705,7 @@ describe("runIngestForTopic (e2e)", () => {
       <link>https://www.reuters.com/world/europe/discovery-result/</link>
       <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
     </item></channel></rss>`;
-    let receivedOptions: { timeoutMs?: number; maxAttempts?: number } | undefined;
+    let receivedOptions: { timeoutMs?: number; maxAttempts?: number; accept?: string; userAgent?: string } | undefined;
     const result = await runIngestForTopic(
       {
         ...makeTopic(),
@@ -357,6 +717,8 @@ describe("runIngestForTopic (e2e)", () => {
               keywordFilter: false,
               fetchTimeoutMs: 45000,
               fetchMaxAttempts: 1,
+              accept: "*/*",
+              userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
             },
           ],
         },
@@ -377,12 +739,698 @@ describe("runIngestForTopic (e2e)", () => {
         },
         embedder: createStubEmbedder(8),
         snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
       },
     );
 
     expect(result.inserted).toBe(1);
     expect(result.feedFailures).toBe(0);
-    expect(receivedOptions).toEqual({ timeoutMs: 45000, maxAttempts: 1 });
+    expect(receivedOptions).toEqual({
+      timeoutMs: 45000,
+      maxAttempts: 1,
+      accept: "*/*",
+      userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
+    });
+  });
+
+  it("falls back to the next feed when a primary returns an invalid response", async () => {
+    const db = makeFakeDb();
+    const calls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/retired.xml",
+            fallbackUrls: ["https://example.test/replacement.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() {
+            throw new Error("unexpected legacy feed request");
+          },
+          async fetchFeed(url) {
+            calls.push(url);
+            if (url.endsWith("retired.xml")) {
+              return { status: 200, body: "<html><body>retired feed</body></html>", etag: null, lastModified: null };
+            }
+            return { status: 200, body: RSS, etag: null, lastModified: null };
+          },
+          async fetchHtml() {
+            return "<article><p>Replacement feed article text for the digest.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(calls).toEqual([
+      "https://example.test/retired.xml",
+      "https://example.test/replacement.xml",
+    ]);
+    expect(result.feedFailures).toBe(0);
+    expect(result.inserted).toBe(2);
+  });
+
+  it("falls back when a primary feed has no parseable dated items", async () => {
+    const db = makeFakeDb();
+    const calls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/empty.xml",
+            fallbackUrls: ["https://example.test/replacement.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url) {
+            calls.push(url);
+            if (url.endsWith("empty.xml")) {
+              return { status: 200, body: "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Empty</title></channel></rss>", etag: null, lastModified: null };
+            }
+            return { status: 200, body: RSS, etag: null, lastModified: null };
+          },
+          async fetchHtml(url) { return fakeFetcher.fetchHtml(url); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(calls).toEqual([
+      "https://example.test/empty.xml",
+      "https://example.test/replacement.xml",
+    ]);
+    expect(result.feedFailures).toBe(0);
+    expect(result.inserted).toBe(2);
+  });
+
+  it("falls back when a valid primary feed has no current topic evidence", async () => {
+    const db = makeFakeDb();
+    const calls: string[] = [];
+    const stalePrimary = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Old unrelated technology update</title><link>https://example.test/old</link><pubDate>Thu, 20 Aug 2026 12:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/stale.xml",
+            fallbackUrls: ["https://example.test/current.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url) {
+            calls.push(url);
+            return {
+              status: 200,
+              body: url.endsWith("stale.xml") ? stalePrimary : RSS,
+              etag: url.endsWith("stale.xml") ? '"stale-v1"' : null,
+              lastModified: null,
+            };
+          },
+          async fetchHtml() { return fakeFetcher.fetchHtml("https://www.reuters.com/article"); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(calls).toEqual([
+      "https://example.test/stale.xml",
+      "https://example.test/current.xml",
+    ]);
+    expect(result.feedFailures).toBe(0);
+    expect(result.inserted).toBe(2);
+    expect(db.state.feedCache.get("https://example.test/stale.xml")?.etag).toBe('"stale-v1"');
+  });
+
+  it("checks a configured fallback after a primary 304", async () => {
+    const db = makeFakeDb();
+    db.state.feedCache.set("https://example.test/stale.xml", {
+      feedUrl: "https://example.test/stale.xml",
+      etag: '"unchanged-stale"',
+      lastModified: null,
+      checkedAt: new Date("2026-08-29T12:00:00Z"),
+      lastStatus: 200,
+      lastError: null,
+    });
+    const calls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/stale.xml",
+            fallbackUrls: ["https://example.test/current.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url) {
+            calls.push(url);
+            if (url.endsWith("stale.xml")) {
+              return { status: 304, body: null, etag: '"unchanged-stale"', lastModified: null };
+            }
+            return { status: 200, body: RSS, etag: null, lastModified: null };
+          },
+          async fetchHtml() { return fakeFetcher.fetchHtml("https://www.reuters.com/article"); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(calls).toEqual([
+      "https://example.test/stale.xml",
+      "https://example.test/current.xml",
+    ]);
+    expect(result.feedsNotModified).toBe(0);
+    expect(result.inserted).toBe(2);
+  });
+
+  it("reapplies topic filtering to a broad fallback", async () => {
+    const db = makeFakeDb();
+    const fallbackFeed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Global markets rise after central bank decision</title><link>https://example.test/markets</link><pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate></item>
+      <item><title>Ukraine infrastructure receives emergency support</title><link>https://example.test/ukraine</link><pubDate>Sat, 29 Aug 2026 12:05:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/scoped.xml",
+            keywordFilter: false,
+            fallbackKeywordFilter: true,
+            fallbackUrls: ["https://example.test/broad.xml"],
+          }],
+          keywords: ["ukraine", "russia", "pokrovsk"],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url) {
+            if (url.endsWith("scoped.xml")) {
+              return { status: 200, body: "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><item><title>Old scoped Ukraine update</title><link>https://example.test/old-scoped</link><pubDate>Thu, 20 Aug 2026 12:00:00 +0000</pubDate></item></channel></rss>", etag: null, lastModified: null };
+            }
+            return { status: 200, body: fallbackFeed, etag: null, lastModified: null };
+          },
+          async fetchHtml() { return "<article><p>Ukraine infrastructure update with enough detail for the evidence record.</p></article>"; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+    expect(db.state.articles[0]?.title).toBe("Ukraine infrastructure receives emergency support");
+  });
+
+  it("does not let a parse-failed validator bypass fallback retries", async () => {
+    const db = makeFakeDb();
+    const primaryValidators: Array<string | null> = [];
+    const calls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/retired.xml",
+            fallbackUrls: ["https://example.test/replacement.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url, validators) {
+            calls.push(url);
+            if (url.endsWith("retired.xml")) {
+              primaryValidators.push(validators?.etag ?? null);
+              if (validators?.etag === '"bad-v1"') {
+                return { status: 304, body: null, etag: '"bad-v1"', lastModified: null };
+              }
+              return { status: 200, body: "<html><body>retired feed</body></html>", etag: '"bad-v1"', lastModified: null };
+            }
+            return { status: 200, body: RSS, etag: null, lastModified: null };
+          },
+          async fetchHtml(url) { return fakeFetcher.fetchHtml(url); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    // A second run must make the same primary attempt without the bad
+    // validator, then use the ordered replacement again.
+    await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{
+            url: "https://example.test/retired.xml",
+            fallbackUrls: ["https://example.test/replacement.xml"],
+          }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed(url, validators) {
+            calls.push(url);
+            if (url.endsWith("retired.xml")) {
+              primaryValidators.push(validators?.etag ?? null);
+              if (validators?.etag === '"bad-v1"') {
+                return { status: 304, body: null, etag: '"bad-v1"', lastModified: null };
+              }
+              return { status: 200, body: "<html><body>retired feed</body></html>", etag: '"bad-v1"', lastModified: null };
+            }
+            return { status: 200, body: RSS, etag: null, lastModified: null };
+          },
+          async fetchHtml(url) { return fakeFetcher.fetchHtml(url); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.feedFailures).toBe(0);
+    expect(primaryValidators).toEqual([null, null]);
+    expect(calls).toEqual([
+      "https://example.test/retired.xml",
+      "https://example.test/replacement.xml",
+      "https://example.test/retired.xml",
+      "https://example.test/replacement.xml",
+    ]);
+  });
+
+  it("caps feeds by newest publication date instead of trusting archive order", async () => {
+    const db = makeFakeDb();
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Old archive item</title><link>https://example.test/old</link><pubDate>Thu, 27 Aug 2026 12:00:00 +0000</pubDate></item>
+      <item><title>New item hidden after archive entry</title><link>https://example.test/new</link><pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const result = await runIngestForTopic(
+      { ...makeTopic(), query: { rssSources: [{ url: "https://example.test/archive.xml", maxItems: 1 }] } },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() { return { status: 200, body: feed, etag: null, lastModified: null }; },
+          async fetchHtml(url) { return `<article><p>Article text for ${url}.</p></article>`; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+    expect(db.state.articles[0]?.title).toBe("New item hidden after archive entry");
+  });
+
+  it("reports partial source health when RSS fails but discovery still succeeds", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("ai-regulation"),
+        query: {
+          rssSources: [{ url: "https://example.test/retired.xml" }],
+          newsApi: { query: "OpenAI" },
+        },
+      },
+      {
+        db,
+        newsApiKey: "secret-test-key",
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() { return { status: 503, body: null, etag: null, lastModified: null }; },
+          async fetchJson() {
+            return {
+              status: "ok",
+              articles: [{
+                title: "Discovery result",
+                url: "https://www.reuters.com/world/discovery-result",
+                publishedAt: "2026-08-29T12:00:00Z",
+                description: "Discovery article text.",
+              }],
+            };
+          },
+          async fetchHtml() { return "<article><p>Discovery article full text for the briefing.</p></article>"; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result.status).toBe("partial");
+    expect(result.feedFailures).toBe(1);
+    expect(result.newsApiFailures).toBe(0);
+    expect(result.inserted).toBe(1);
+  });
+
+  it("marks dropped items when an outlet cannot be resolved", async () => {
+    const fullDb = makeFakeDb();
+    const { createOutlet: _createOutlet, ...db } = fullDb;
+    const result = await runIngestForTopic(
+      { ...makeTopic(), query: { rssFeeds: ["https://example.test/feed.xml"] } },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() {
+            return {
+              status: 200,
+              body: `<?xml version="1.0"?><rss version="2.0"><channel><item>
+                <title>Unresolved source item</title>
+                <link>https://unresolved.example/story</link>
+                <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+              </item></channel></rss>`,
+              etag: null,
+              lastModified: null,
+            };
+          },
+          async fetchHtml() { throw new Error("should not fetch an unresolved outlet"); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.status).toBe("partial");
+    expect(result.unknownOutlets).toBe(0);
+    expect(result.unresolvedOutlets).toBe(1);
+    expect(result.inserted).toBe(0);
+  });
+
+  it("ingests optional News API discovery results without putting the key in the URL", async () => {
+    const db = makeFakeDb();
+    let requestUrl = "";
+    let requestHeaders: Record<string, string> | undefined;
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("ai-regulation"),
+        query: {
+          newsApi: {
+            query: "OpenAI OR Anthropic",
+            language: "en",
+            pageSize: 25,
+          },
+        },
+      },
+      {
+        db,
+        newsApiKey: "secret-test-key",
+        fetcher: {
+          async fetchText() {
+            throw new Error("unexpected legacy feed request");
+          },
+          async fetchJson(url, headers) {
+            requestUrl = url;
+            requestHeaders = headers;
+            return {
+              status: "ok",
+              articles: [{
+                source: { id: "reuters", name: "Reuters" },
+                author: "Reporter",
+                title: "OpenAI announces a new safety evaluation",
+                description: "The company published a new evaluation framework.",
+                url: "https://www.reuters.com/technology/openai-safety-evaluation/",
+                publishedAt: "2026-08-29T12:00:00Z",
+                content: null,
+              }],
+            };
+          },
+          async fetchHtml() {
+            return "<article><p>OpenAI published a new safety evaluation framework for frontier systems.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(requestUrl).toContain("https://newsapi.org/v2/everything?");
+    expect(requestUrl).toContain("q=OpenAI+OR+Anthropic");
+    expect(requestUrl).not.toContain("secret-test-key");
+    expect(requestHeaders).toEqual({ "x-api-key": "secret-test-key" });
+    expect(result).toMatchObject({
+      newsApiFetched: 1,
+      newsApiFailures: 0,
+      inserted: 1,
+      embedded: 1,
+    });
+  });
+
+  it("pages through high-volume News API results and records a bounded truncation", async () => {
+    const db = makeFakeDb();
+    const requestedPages: number[] = [];
+    const titles = [
+      "Frontier safety audit",
+      "Compute investment expands",
+      "Policy filing challenges",
+      "Training data update",
+    ];
+    const makePage = (page: number) => ({
+      status: "ok",
+      totalResults: 5,
+      articles: [0, 1].map((offset) => ({
+        title: titles[(page - 1) * 2 + offset],
+        url: `https://discovery.example/story-${page}-${offset}`,
+        publishedAt: `2026-08-29T${String(12 - page).padStart(2, "0")}:${String(offset).padStart(2, "0")}:00Z`,
+        description: "A discovery result with enough source context for ingestion.",
+      })),
+    });
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("ai-regulation"),
+        query: { newsApi: { query: "OpenAI", pageSize: 2, maxPages: 2 } },
+      },
+      {
+        db,
+        newsApiKey: "secret-test-key",
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchJson(url) {
+            const page = Number(new URL(url).searchParams.get("page"));
+            requestedPages.push(page);
+            return makePage(page);
+          },
+          async fetchHtml(url) { return `<article><p>Full discovery evidence for ${url}, with enough detail for an embedding.</p></article>`; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(requestedPages).toEqual([1, 2]);
+    expect(result).toMatchObject({
+      status: "partial",
+      newsApiFetched: 4,
+      newsApiPagesFetched: 2,
+      newsApiResultsTruncated: 1,
+      newsApiPartialFailures: 0,
+      inserted: 4,
+    });
+  });
+
+  it("keeps page-one News API results when a later page fails", async () => {
+    const db = makeFakeDb();
+    const requestedPages: number[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("ai-regulation"),
+        query: { newsApi: { query: "OpenAI", pageSize: 2, maxPages: 3 } },
+      },
+      {
+        db,
+        newsApiKey: "secret-test-key",
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchJson(url) {
+            const page = Number(new URL(url).searchParams.get("page"));
+            requestedPages.push(page);
+            if (page === 2) throw new Error("temporary News API quota response");
+            const titles = ["Safety audit confirms changes", "Compute investment shifts direction"];
+            return {
+              status: "ok",
+              totalResults: 5,
+              articles: [0, 1].map((offset) => ({
+                title: titles[offset],
+                url: `https://discovery.example/first-page-${offset}`,
+                publishedAt: `2026-08-29T12:${String(offset).padStart(2, "0")}:00Z`,
+                description: "A page-one discovery result with enough source context.",
+              })),
+            };
+          },
+          async fetchHtml(url) { return `<article><p>Full discovery evidence for ${url}, with enough detail for an embedding.</p></article>`; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(requestedPages).toEqual([1, 2]);
+    expect(result).toMatchObject({
+      status: "partial",
+      newsApiFetched: 2,
+      newsApiPagesFetched: 1,
+      newsApiFailures: 0,
+      newsApiPartialFailures: 1,
+      newsApiResultsTruncated: 0,
+      inserted: 2,
+    });
+    expect([...db.state.feedCache.values()][0]?.lastStatus).toBeNull();
+  });
+
+  it("throttles successful News API discovery per query while keeping the result auditable", async () => {
+    const db = makeFakeDb();
+    let now = new Date("2026-08-29T13:00:00Z");
+    let apiCalls = 0;
+    const topic = {
+      ...makeTopic("ai-regulation"),
+      query: {
+        newsApi: { query: "OpenAI", refreshIntervalMinutes: 60 },
+      },
+    };
+    const deps = {
+      db,
+      newsApiKey: "secret-test-key",
+      fetcher: {
+        async fetchText() { throw new Error("unexpected legacy feed request"); },
+        async fetchJson() {
+          apiCalls += 1;
+          return {
+            status: "ok",
+            articles: [{
+              title: "OpenAI publishes a safety update",
+              url: "https://www.reuters.com/technology/openai-update",
+              publishedAt: "2026-08-29T12:00:00Z",
+              description: "A new safety update was published.",
+            }],
+          };
+        },
+        async fetchHtml() { return "<article><p>OpenAI published a new safety update for frontier systems.</p></article>"; },
+      },
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => now,
+    };
+
+    const first = await runIngestForTopic(topic, deps);
+    now = new Date("2026-08-29T13:15:00Z");
+    const second = await runIngestForTopic(topic, deps);
+
+    expect(first.newsApiFetched).toBe(1);
+    expect(second.newsApiNotModified).toBe(1);
+    expect(second.newsApiFetched).toBe(0);
+    expect(apiCalls).toBe(1);
+  });
+
+  it("keeps the credential-free RSS lane healthy when the optional API key is absent", async () => {
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/feed.xml"], newsApi: { query: "Ukraine" } },
+      },
+      { db: makeFakeDb(), fetcher: fakeFetcher, embedder: createStubEmbedder(8), snapshotStore: new InMemorySnapshotStore() },
+    );
+
+    expect(result.newsApiFailures).toBe(0);
+    expect(result.status).toBe("ok");
+  });
+
+  it("matches topic terms found in a feed category or article URL", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("energy-transition"),
+        query: { rssFeeds: ["https://example.test/feed.xml"], keywords: ["ukraine"] },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() {
+            return `<?xml version="1.0"?><rss version="2.0"><channel><item>
+              <title>Overnight update</title>
+              <link>https://example.test/ukraine/report</link>
+              <category>Europe</category>
+              <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+            </item></channel></rss>`;
+          },
+          async fetchHtml() {
+            return "<article><p>Article text from a source whose headline was abbreviated by the feed.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+  });
+
+  it("applies the source cap after relevance filtering so broad feeds keep older matches", async () => {
+    const db = makeFakeDb();
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item><title>Unrelated market headline</title><link>https://example.test/market</link><pubDate>Sat, 29 Aug 2026 12:59:00 +0000</pubDate></item>
+      <item><title>Another unrelated headline</title><link>https://example.test/other</link><pubDate>Sat, 29 Aug 2026 12:58:00 +0000</pubDate></item>
+      <item><title>Ukraine infrastructure update</title><link>https://example.test/ukraine/update</link><pubDate>Sat, 29 Aug 2026 12:57:00 +0000</pubDate></item>
+    </channel></rss>`;
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("russia-ukraine-war"),
+        query: {
+          keywords: ["ukraine"],
+          rssSources: [{ url: "https://example.test/broad.xml", maxItems: 1 }],
+          maxAgeHours: 72,
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { return feed; },
+          async fetchHtml() { return "<article><p>Ukraine infrastructure update with enough detail for the evidence record.</p></article>"; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result.fetched).toBe(3);
+    expect(result.inserted).toBe(1);
+    expect(db.state.articles[0]?.canonicalUrl).toBe("https://example.test/ukraine/update");
   });
 
   it("keeps the feed excerpt and discovers an unknown outlet when HTML is unavailable", async () => {
@@ -417,12 +1465,108 @@ describe("runIngestForTopic (e2e)", () => {
       embedded: 1,
       articleFetchFailures: 1,
       unknownOutlets: 1,
+      unresolvedOutlets: 0,
       snapshots: 0,
       snapshotFailures: 0,
     });
     expect(result.errors).toContain("Article fetch failed: https://new-outlet.example/articles/ukraine-damage");
     expect(db.state.articles[0]?.excerpt).toContain("Ukraine infrastructure was damaged");
     expect(db.state.outlets.some((outlet) => outlet.domain === "new-outlet.example")).toBe(true);
+  });
+
+  it("uses a canonical display name for a newly discovered first-party outlet", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssFeeds: ["https://example.test/known-feed.xml"],
+          rssSources: [{ url: "https://example.test/known-feed.xml", sourceKind: "first_party" }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() {
+            return `<?xml version="1.0"?><rss version="2.0"><channel><item>
+              <title>Research release</title>
+              <link>https://openai.com/news/research-release</link>
+              <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+            </item></channel></rss>`;
+          },
+          async fetchHtml() {
+            return "<article><p>First-party research evidence with enough text to persist and analyze safely.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+    expect(db.state.outlets.find((outlet) => outlet.domain === "openai.com")?.name).toBe("OpenAI");
+    expect(db.state.outlets.find((outlet) => outlet.domain === "openai.com")?.sourceKind).toBe("first_party");
+  });
+
+  it("backfills a row whose first article scrape failed instead of deduping it forever", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    const embedder = createStubEmbedder(8);
+    let htmlAttempts = 0;
+    const fetcher = {
+      async fetchText(url: string) {
+        return fakeFetcher.fetchText(url);
+      },
+      async fetchHtml(url: string) {
+        htmlAttempts += 1;
+        if (htmlAttempts === 1) throw new Error("temporary publisher outage");
+        return `<article><p>Recovered article text for ${url}. Officials published enough detail to repair the stored evidence and create a durable embedding.</p></article>`;
+      },
+    };
+
+    const first = await runIngestForTopic(makeTopic(), { db, fetcher, embedder, snapshotStore });
+    const second = await runIngestForTopic(makeTopic(), { db, fetcher, embedder, snapshotStore });
+
+    expect(first.articleFetchFailures).toBe(1);
+    expect(first.inserted).toBe(2);
+    expect(second).toMatchObject({
+      backfillAttempts: 1,
+      backfilled: 1,
+      backfillFailures: 0,
+      articleFetchFailures: 0,
+      snapshots: 1,
+      embedded: 1,
+      inserted: 0,
+      deduped: 3,
+      status: "ok",
+    });
+    // The syndication pointer intentionally references the original article
+    // and does not receive a duplicate snapshot of its own.
+    expect(snapshotStore.size()).toBe(2);
+  });
+
+  it("does not rewrite unchanged content during an embedding-only backfill", async () => {
+    const db = makeFakeDb();
+    const deps = {
+      db,
+      fetcher: fakeFetcher,
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-29T13:00:00Z"),
+    };
+
+    await runIngestForTopic(makeTopic(), deps);
+    const contentUpdatesBeforeBackfill = db.counters.contentUpdates;
+    db.state.embeddings.length = 0;
+    const result = await runIngestForTopic(makeTopic(), deps);
+
+    expect(result).toMatchObject({
+      backfillAttempts: 2,
+      backfilled: 2,
+      embedded: 2,
+      backfillFailures: 0,
+    });
+    expect(db.counters.contentUpdates).toBe(contentUpdatesBeforeBackfill);
   });
 
   it("retries transient writes and persists the final topic run outcome", async () => {
@@ -446,7 +1590,9 @@ describe("runIngestForTopic (e2e)", () => {
         return baseEmbedder.embed(text);
       },
       async embedBatch(texts: string[]) {
-        return Promise.all(texts.map((text) => baseEmbedder.embed(text)));
+        embeddingAttempts += 1;
+        if (embeddingAttempts === 1) throw new Error("temporary embedding error");
+        return baseEmbedder.embedBatch(texts);
       },
     };
 
@@ -459,7 +1605,7 @@ describe("runIngestForTopic (e2e)", () => {
 
     expect(result?.status).toBe("ok");
     expect(snapshotAttempts).toBe(3);
-    expect(embeddingAttempts).toBe(3);
+    expect(embeddingAttempts).toBe(2);
     expect(db.state.ingestRuns).toHaveLength(1);
     expect(db.state.ingestRuns[0]).toMatchObject({ status: "ok", errors: [] });
     expect(db.state.ingestRuns[0]?.finishedAt).toBeInstanceOf(Date);

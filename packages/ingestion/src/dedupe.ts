@@ -3,8 +3,9 @@
  *
  * Two layers:
  *   1. URL canonicalization — strip tracking params, normalize host case,
- *      remove trailing slashes. Two items with the same canonical URL are
- *      always the same story.
+ *      remove trailing slashes. Two items with the same canonical URL within
+ *      one topic are always the same story; the same article may be retained
+ *      by multiple topics.
  *   2. Title similarity — for items with different canonical URLs, compute
  *      Jaccard similarity over word trigrams. Above the configured threshold
  *      we treat the new item as a syndication of the existing one.
@@ -27,6 +28,11 @@ const TRACKING_PARAMS = new Set([
   "share_source",
 ]);
 
+function isTrackingParam(key: string): boolean {
+  const normalized = key.toLowerCase();
+  return normalized.startsWith("utm_") || TRACKING_PARAMS.has(normalized);
+}
+
 export function canonicalizeUrl(rawUrl: string): string | null {
   let u: URL;
   try {
@@ -47,15 +53,19 @@ export function canonicalizeUrl(rawUrl: string): string | null {
     u.port = "";
   }
 
-  // Strip tracking params and re-sort the rest.
-  const params: string[] = [];
+  // Strip tracking params and re-sort the rest. Rebuild through
+  // URLSearchParams so encoded values such as `q=a%26b` cannot be mistaken
+  // for multiple query parameters during canonicalization.
+  const params: Array<[string, string]> = [];
   u.searchParams.forEach((value, key) => {
-    if (!TRACKING_PARAMS.has(key.toLowerCase())) {
-      params.push(`${key}=${value}`);
+    if (!isTrackingParam(key)) {
+      params.push([key, value]);
     }
   });
-  params.sort();
-  u.search = params.length > 0 ? `?${params.join("&")}` : "";
+  params.sort(([aKey, aValue], [bKey, bValue]) =>
+    aKey < bKey ? -1 : aKey > bKey ? 1 : aValue < bValue ? -1 : aValue > bValue ? 1 : 0,
+  );
+  u.search = params.length > 0 ? `?${new URLSearchParams(params).toString()}` : "";
 
   // Remove trailing slash on the path unless it's the root.
   if (u.pathname.length > 1 && u.pathname.endsWith("/")) {

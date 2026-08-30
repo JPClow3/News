@@ -241,16 +241,16 @@ export function OutletsDirectory() {
           <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--card-border)]" />
 
           {/* Spectrum Quadrant Labels */}
-          <div className="absolute left-3 top-2 max-w-[42%] text-left text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--left-color)] opacity-70 sm:max-w-none sm:whitespace-nowrap">
+          <div className="absolute left-3 top-2 z-20 max-w-[42%] rounded-sm bg-[var(--background)]/75 px-1 text-left text-[10px] font-bold uppercase leading-tight tracking-[0.12em] text-[var(--left-color)] sm:max-w-none sm:whitespace-nowrap">
             Left / High Reliability
           </div>
-          <div className="absolute right-3 top-2 max-w-[42%] text-right text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--right-color)] opacity-70 sm:max-w-none sm:whitespace-nowrap">
+          <div className="absolute right-3 top-2 z-20 max-w-[42%] rounded-sm bg-[var(--background)]/75 px-1 text-right text-[10px] font-bold uppercase leading-tight tracking-[0.12em] text-[var(--right-color)] sm:max-w-none sm:whitespace-nowrap">
             Right / High Reliability
           </div>
-          <div className="absolute bottom-2 left-3 max-w-[42%] text-left text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--left-color)] opacity-40 sm:max-w-none sm:whitespace-nowrap">
+          <div className="absolute bottom-2 left-3 z-20 max-w-[42%] rounded-sm bg-[var(--background)]/75 px-1 text-left text-[10px] font-bold uppercase leading-tight tracking-[0.12em] text-[var(--left-color)] sm:max-w-none sm:whitespace-nowrap">
             Left / Variable
           </div>
-          <div className="absolute bottom-2 right-3 max-w-[42%] text-right text-[10px] font-bold uppercase leading-tight tracking-widest text-[var(--right-color)] opacity-40 sm:max-w-none sm:whitespace-nowrap">
+          <div className="absolute bottom-2 right-3 z-20 max-w-[42%] rounded-sm bg-[var(--background)]/75 px-1 text-right text-[10px] font-bold uppercase leading-tight tracking-[0.12em] text-[var(--right-color)] sm:max-w-none sm:whitespace-nowrap">
             Right / Variable
           </div>
 
@@ -282,7 +282,7 @@ export function OutletsDirectory() {
                       ? "border border-[#b9d5e2] bg-[#e3f0f5] text-[#285c78] hover:bg-[#d6e9ef]"
                       : lean > 12
                         ? "border border-[#efc7c0] bg-[#f9e6e1] text-[#92564d] hover:bg-[#f5d9d3]"
-                        : "border border-[#d8d1c8] bg-[#f0ede9] text-[#6f675f] hover:bg-[#e7e1db]",
+                        : "border border-[var(--border-strong)] bg-[var(--surface-center)] text-[var(--center-color)] hover:bg-[var(--surface-subtle)]",
                 )}
                 style={{
                   left: `${posX}%`,
@@ -292,7 +292,7 @@ export function OutletsDirectory() {
                 title={`${outlet.name} (Lean: ${outlet.baselineLean === null ? "not calibrated" : outlet.baselineLean}, Reliability: ${outlet.reliabilityScore !== null && outlet.reliabilityScore > 0 ? `${outlet.reliabilityScore}%` : "not rated"})`}
               >
                 <span className="hidden sm:inline">{outlet.name}</span>
-                <span className="sm:hidden">{SHORT_OUTLET_NAMES[outlet.name] ?? outlet.name}</span>
+                <span className="block max-w-[5.5rem] truncate sm:hidden">{SHORT_OUTLET_NAMES[outlet.name] ?? outlet.name}</span>
               </button>
             );
           })}
@@ -325,23 +325,24 @@ export function OutletsDirectory() {
       <div className="space-y-4">
         {/* Search & Category Filter */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 max-w-md">
+          <div className="relative min-w-0 max-w-md flex-1">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted)]" />
             <input
               type="text"
               placeholder="Search outlets by name, country, or domain..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[var(--card-border)] bg-[var(--card)] pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="h-10 w-full rounded-md border border-[var(--border-strong)] bg-[var(--card)] pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`rounded-lg px-3 py-1 font-medium transition-colors whitespace-nowrap ${
+                aria-pressed={selectedCategory === cat}
+                className={`min-h-9 shrink-0 rounded-md px-3 py-1 font-medium transition-colors whitespace-nowrap ${
                   selectedCategory === cat
                     ? "bg-[var(--accent-deep)] text-white shadow-sm"
                     : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
@@ -370,10 +371,10 @@ export function OutletsDirectory() {
                     className={cn(
                       "shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold",
                       lean < -12
-                        ? "bg-[#e7f0f7] text-[#3f6f99]"
+                        ? "bg-[var(--surface-left)] text-[var(--left-color)]"
                         : lean > 12
-                          ? "bg-[#fae9e5] text-[#a75d50]"
-                          : "bg-[#f0ede9] text-[#766f67]",
+                          ? "bg-[var(--surface-right)] text-[var(--right-color)]"
+                          : "bg-[var(--surface-center)] text-[var(--center-color)]",
                     )}
                   >
                     {outlet.baselineLean === null ? "Unrated" : framingLabel(outlet.baselineLean)}

@@ -7,10 +7,10 @@
  * the topic page, catalog, and pipeline triggers need today.
  */
 import "server-only";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { createDb, type Database } from "@news/db";
 import * as schema from "@news/db/schema";
-import { analysisSchema, type Analysis } from "@news/core";
+import { analysisSchema, type Analysis, type SourceKind } from "@news/core";
 
 let cached: Database | null = null;
 let cachedUrl: string | null = null;
@@ -73,12 +73,15 @@ export type ArticleListItem = {
   outletId: string;
   outletName: string;
   outletDomain: string;
+  outletSourceKind: SourceKind;
   baselineLean: number | null;
   title: string;
   author: string | null;
   publishedAt: string;
+  fetchedAt: string;
   excerpt: string | null;
   wordCount: number | null;
+  dedupeOf?: string | null;
   url: string;
 };
 
@@ -99,12 +102,15 @@ export async function listArticlesForTopic(
       outletId: schema.articles.outletId,
       outletName: schema.outlets.name,
       outletDomain: schema.outlets.domain,
+      outletSourceKind: schema.outlets.sourceKind,
       baselineLean: schema.outlets.baselineLean,
       title: schema.articles.title,
       author: schema.articles.author,
       publishedAt: schema.articles.publishedAt,
+      fetchedAt: schema.articles.fetchedAt,
       excerpt: schema.articles.excerpt,
       wordCount: schema.articles.wordCount,
+      dedupeOf: schema.articles.dedupeOf,
       canonicalUrl: schema.articles.canonicalUrl,
     })
     .from(schema.articles)
@@ -123,12 +129,15 @@ export async function listArticlesForTopic(
     outletId: r.outletId,
     outletName: r.outletName,
     outletDomain: r.outletDomain,
+    outletSourceKind: r.outletSourceKind,
     baselineLean: r.baselineLean,
     title: r.title,
     author: r.author,
     publishedAt: r.publishedAt.toISOString(),
+    fetchedAt: r.fetchedAt.toISOString(),
     excerpt: r.excerpt,
     wordCount: r.wordCount,
+    dedupeOf: r.dedupeOf,
     url: r.canonicalUrl,
   }));
 }
@@ -162,6 +171,13 @@ export type TopicIntelligence = {
   }>;
   analyses: Record<string, Analysis>;
 };
+
+export function isBriefingCurrent(
+  briefingUpdatedAt: Date,
+  latestArticleFetchedAt: Date | null,
+): boolean {
+  return latestArticleFetchedAt === null || latestArticleFetchedAt <= briefingUpdatedAt;
+}
 
 function formatBriefingDate(value: string): string {
   return new Date(`${value}T00:00:00.000Z`).toLocaleDateString("en", {
@@ -197,6 +213,19 @@ export async function getTopicIntelligence(
     .where(eq(schema.briefings.topicId, topicId))
     .orderBy(desc(schema.briefings.briefingDate))
     .limit(7);
+  const latestArticleRows = articleIds.length
+    ? await db
+        .select({ fetchedAt: schema.articles.fetchedAt })
+        .from(schema.articles)
+        .where(and(inArray(schema.articles.id, articleIds), isNull(schema.articles.dedupeOf)))
+        .orderBy(desc(schema.articles.fetchedAt))
+        .limit(1)
+    : [];
+  const latestArticleFetchedAt = latestArticleRows[0]?.fetchedAt ?? null;
+  const latest = briefings[0] ?? null;
+  const currentBriefing = latest && isBriefingCurrent(latest.updatedAt, latestArticleFetchedAt)
+    ? latest
+    : null;
   const briefingIds = briefings.map((briefing) => briefing.id);
   const deltaRows = briefingIds.length
     ? await db
@@ -216,7 +245,13 @@ export async function getTopicIntelligence(
   const eventRows = await db
     .select()
     .from(schema.events)
-    .where(and(eq(schema.events.topicId, topicId), eq(schema.events.isMajor, true)))
+    .where(
+      and(
+        eq(schema.events.topicId, topicId),
+        eq(schema.events.isMajor, true),
+        gte(schema.events.lastUpdatedAt, new Date(Date.now() - 48 * 60 * 60 * 1000)),
+      ),
+    )
     .orderBy(desc(schema.events.lastUpdatedAt))
     .limit(12);
   const eventIds = eventRows.map((event) => event.id);
@@ -226,6 +261,7 @@ export async function getTopicIntelligence(
           eventId: schema.eventArticles.eventId,
           articleId: schema.eventArticles.articleId,
           outletId: schema.articles.outletId,
+          dedupeOf: schema.articles.dedupeOf,
         })
         .from(schema.eventArticles)
         .innerJoin(schema.articles, eq(schema.eventArticles.articleId, schema.articles.id))
@@ -239,7 +275,7 @@ export async function getTopicIntelligence(
     existing.push(membership.articleId);
     articleIdsByEvent.set(membership.eventId, existing);
     const outletIds = outletIdsByEvent.get(membership.eventId) ?? new Set<string>();
-    outletIds.add(membership.outletId);
+    if (!membership.dedupeOf) outletIds.add(membership.outletId);
     outletIdsByEvent.set(membership.eventId, outletIds);
   }
 
@@ -281,8 +317,7 @@ export async function getTopicIntelligence(
     }
   }
 
-  const latest = briefings[0] ?? null;
-  const latestDeltas = (latest ? deltasByBriefing.get(latest.id) ?? [] : []).map((delta) => ({
+  const latestDeltas = (currentBriefing ? deltasByBriefing.get(currentBriefing.id) ?? [] : []).map((delta) => ({
     id: delta.id,
     direction: delta.direction,
     statement: delta.statement,
@@ -290,12 +325,12 @@ export async function getTopicIntelligence(
   }));
 
   return {
-    latestBriefing: latest
+    latestBriefing: currentBriefing
       ? {
-          situationMd: latest.situationMd,
-          updatedAt: latest.updatedAt.toISOString(),
-          modelId: latest.modelId,
-          promptVersion: latest.promptVersion,
+          situationMd: currentBriefing.situationMd,
+          updatedAt: currentBriefing.updatedAt.toISOString(),
+          modelId: currentBriefing.modelId,
+          promptVersion: currentBriefing.promptVersion,
         }
       : null,
     historical: briefings.map((briefing) => ({

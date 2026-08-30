@@ -33,11 +33,37 @@ export const EMBEDDING_DIMENSIONS = 1536;
 /* ── Enums ────────────────────────────────────────────────────── */
 
 export const topicStatusEnum = pgEnum("topic_status", ["active", "paused"]);
+export const sourceKindEnum = pgEnum("source_kind", [
+  "publisher",
+  "first_party",
+  "research",
+  "government",
+  "wire",
+  "aggregator",
+  "social",
+  "unknown",
+]);
 export const analysisStatusEnum = pgEnum("analysis_status", ["ok", "failed"]);
 export const ingestRunStatusEnum = pgEnum("ingest_run_status", [
   "running",
   "ok",
   "partial",
+  "failed",
+]);
+export const intelligenceStageEnum = pgEnum("intelligence_stage", [
+  "cluster",
+  "analyze",
+  "brief",
+]);
+export const intelligenceRunStatusEnum = pgEnum("intelligence_run_status", [
+  "running",
+  "ok",
+  "partial",
+  "failed",
+]);
+export const intelligenceAttemptStatusEnum = pgEnum("intelligence_attempt_status", [
+  "succeeded",
+  "retrying",
   "failed",
 ]);
 export const deltaDirectionEnum = pgEnum("delta_direction", [
@@ -88,6 +114,7 @@ export const outlets = pgTable("outlets", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull().unique(),
   domain: text("domain").notNull().unique(),
+  sourceKind: sourceKindEnum("source_kind").notNull().default("publisher"),
   baselineLean: smallint("baseline_lean"),
   baselineSource: text("baseline_source"),
   baselineConfidence: smallint("baseline_confidence"),
@@ -120,6 +147,25 @@ export const ingestRuns = pgTable(
   (t) => [index("ingest_runs_topic_started_idx").on(t.topicId, t.startedAt)],
 );
 
+/** Durable per-topic cluster/analysis/briefing outcome for retry and operations. */
+export const intelligenceRuns = pgTable(
+  "intelligence_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    topicId: uuid("topic_id")
+      .notNull()
+      .references(() => topics.id, { onDelete: "cascade" }),
+    stage: intelligenceStageEnum("stage").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    status: intelligenceRunStatusEnum("status").notNull().default("running"),
+    modelId: text("model_id"),
+    metrics: jsonb("metrics").$type<Record<string, number>>().notNull().default({}),
+    errors: jsonb("errors").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  },
+  (t) => [index("intelligence_runs_topic_stage_started_idx").on(t.topicId, t.stage, t.startedAt)],
+);
+
 /* ── Articles & analysis ──────────────────────────────────────── */
 
 export const articles = pgTable(
@@ -132,7 +178,10 @@ export const articles = pgTable(
     outletId: uuid("outlet_id")
       .notNull()
       .references(() => outlets.id),
-    canonicalUrl: text("canonical_url").notNull().unique(),
+    // A publisher article can legitimately belong to more than one tracked
+    // topic. Uniqueness is enforced per topic below so cross-topic discovery
+    // does not silently disappear after the first topic claims the URL.
+    canonicalUrl: text("canonical_url").notNull(),
     title: text("title").notNull(),
     author: text("author"),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
@@ -142,7 +191,10 @@ export const articles = pgTable(
     wordCount: integer("word_count"),
     dedupeOf: uuid("dedupe_of"),
   },
-  (t) => [index("articles_topic_published_idx").on(t.topicId, t.publishedAt)],
+  (t) => [
+    index("articles_topic_published_idx").on(t.topicId, t.publishedAt),
+    uniqueIndex("articles_topic_canonical_url_uq").on(t.topicId, t.canonicalUrl),
+  ],
 );
 
 export const articleEmbeddings = pgTable(
@@ -190,6 +242,31 @@ export const analyses = pgTable(
   (t) => [
     uniqueIndex("analyses_article_version_uq").on(t.articleId, t.version),
     index("analyses_article_ok_idx").on(t.articleId, t.status),
+  ],
+);
+
+/** Durable provider request attempts, including retry backoff and failures. */
+export const intelligenceAttempts = pgTable(
+  "intelligence_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => intelligenceRuns.id, { onDelete: "cascade" }),
+    stage: intelligenceStageEnum("stage").notNull(),
+    articleId: uuid("article_id").references(() => articles.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    attempt: integer("attempt").notNull(),
+    status: intelligenceAttemptStatusEnum("status").notNull(),
+    httpStatus: smallint("http_status"),
+    errorMessage: text("error_message"),
+    backoffMs: integer("backoff_ms").notNull().default(0),
+    durationMs: integer("duration_ms").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("intelligence_attempts_run_created_idx").on(t.runId, t.createdAt),
+    index("intelligence_attempts_article_created_idx").on(t.articleId, t.createdAt),
   ],
 );
 
@@ -270,16 +347,28 @@ export const topicsRelations = relations(topics, ({ many }) => ({
   events: many(events),
   briefings: many(briefings),
   ingestRuns: many(ingestRuns),
+  intelligenceRuns: many(intelligenceRuns),
 }));
 
 export const ingestRunsRelations = relations(ingestRuns, ({ one }) => ({
   topic: one(topics, { fields: [ingestRuns.topicId], references: [topics.id] }),
 }));
 
+export const intelligenceRunsRelations = relations(intelligenceRuns, ({ one, many }) => ({
+  topic: one(topics, { fields: [intelligenceRuns.topicId], references: [topics.id] }),
+  attempts: many(intelligenceAttempts),
+}));
+
 export const articlesRelations = relations(articles, ({ one, many }) => ({
   topic: one(topics, { fields: [articles.topicId], references: [topics.id] }),
   outlet: one(outlets, { fields: [articles.outletId], references: [outlets.id] }),
   analyses: many(analyses),
+  intelligenceAttempts: many(intelligenceAttempts),
+}));
+
+export const intelligenceAttemptsRelations = relations(intelligenceAttempts, ({ one }) => ({
+  run: one(intelligenceRuns, { fields: [intelligenceAttempts.runId], references: [intelligenceRuns.id] }),
+  article: one(articles, { fields: [intelligenceAttempts.articleId], references: [articles.id] }),
 }));
 
 export const briefingsRelations = relations(briefings, ({ one, many }) => ({

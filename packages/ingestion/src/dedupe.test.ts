@@ -20,6 +20,12 @@ describe("canonicalizeUrl", () => {
     expect(a).toBe("https://example.com/x?b=2&id=1");
   });
 
+  it("preserves encoded query values and removes arbitrary UTM parameters", () => {
+    const canonical = canonicalizeUrl("https://example.com/x?b=a%26b&utm_custom=campaign&a=hello%20world");
+    expect(canonical).toBe("https://example.com/x?a=hello+world&b=a%26b");
+    expect(canonicalizeUrl(canonical!)).toBe(canonical);
+  });
+
   it("drops the fragment", () => {
     expect(canonicalizeUrl("https://example.com/a#section")).toBe("https://example.com/a");
   });

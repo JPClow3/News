@@ -13,6 +13,8 @@ outlets ──< articles        outlets ── outlet_baselines
 articles ── embeddings (pgvector)
 feed_cache ── feed validators and fetch outcomes
 topics ──< ingest_runs (per-topic audit)
+topics ──< intelligence_runs (per-stage audit)
+intelligence_runs ──< intelligence_attempts (provider retry audit)
 ```
 
 ## Tables
@@ -55,6 +57,7 @@ topics ──< ingest_runs (per-topic audit)
 | id | uuid PK | |
 | name | text unique | `The New York Times` |
 | domain | text unique | `nytimes.com` |
+| source_kind | enum | `publisher`, `first_party`, `research`, `government`, `wire`, `aggregator`, `social`, or `unknown`; provenance only, not a truth score |
 | baseline_lean | smallint | −100…+100, nullable when unknown |
 | baseline_source | text | provenance, e.g. `allsides-2026-01` |
 | baseline_confidence | smallint | 0–100 |
@@ -68,11 +71,11 @@ topics ──< ingest_runs (per-topic audit)
 | id | uuid PK | |
 | topic_id | uuid FK→topics | |
 | outlet_id | uuid FK→outlets | |
-| canonical_url | text unique | normalized URL |
+| canonical_url | text | normalized URL; unique together with `topic_id` so one article can feed multiple topics |
 | title | text | |
 | author | text | nullable |
 | published_at | timestamptz | from source |
-| fetched_at | timestamptz | |
+| fetched_at | timestamptz | last source/enrichment touch; drives stale-briefing invalidation |
 | snapshot_key | text | R2 object key of raw content |
 | excerpt | text | cleaned scrape excerpt used by the live feed and embeddings |
 | word_count | integer | |
@@ -95,6 +98,43 @@ interrupted run for operational retry/alerting.
 | finished_at | timestamptz | nullable for interrupted runs |
 | status | enum(`running`,`ok`,`partial`,`failed`) | |
 | metrics | jsonb | numeric ingest counters |
+| errors | jsonb | bounded error strings |
+
+**intelligence_attempts** — one row per provider request attempt. Retryable
+responses are recorded as `retrying` with the applied backoff; successful and
+terminal failed attempts are retained with HTTP status, duration, and bounded
+error text. `article_id` is populated for Analyze requests and null for a
+topic-level Brief request.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| run_id | uuid FK→intelligence_runs | |
+| stage | enum(`cluster`,`analyze`,`brief`) | deterministic Cluster has no provider attempts today |
+| article_id | uuid FK→articles | nullable for topic-level Brief requests |
+| provider | text | currently `openai` |
+| attempt | integer | 1-based request attempt |
+| status | enum(`succeeded`,`retrying`,`failed`) | |
+| http_status | smallint | nullable for network failures |
+| error_message | text | bounded provider error |
+| backoff_ms / duration_ms | integer | applied delay and request duration |
+| created_at | timestamptz | |
+
+**intelligence_runs** — one durable row per topic and downstream stage
+execution. Cluster, Analyze, and Brief rows start as `running` and are
+finalized as `ok`, `partial`, or `failed`. A stale `running` row identifies an
+interrupted stage; counters and bounded errors make retries diagnosable without
+reconstructing state from logs.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| topic_id | uuid FK→topics | |
+| stage | enum(`cluster`,`analyze`,`brief`) | |
+| started_at / finished_at | timestamptz | finished nullable for interrupted runs |
+| status | enum(`running`,`ok`,`partial`,`failed`) | |
+| model_id | text | nullable for deterministic clustering |
+| metrics | jsonb | processed/succeeded/failed/skipped/duration counters |
 | errors | jsonb | bounded error strings |
 
 **article_embeddings** (pgvector)
@@ -179,9 +219,12 @@ Unique: `(topic_id, briefing_date)`.
 - HNSW on `article_embeddings.embedding` — clustering & comparisons
 - `analyses(article_id) WHERE status='ok'` — latest-analysis lookups
 - `events(topic_id, last_updated_at DESC)` — major developments list
+- `intelligence_runs(topic_id, stage, started_at)` — stage health and retry history
+- `intelligence_attempts(run_id, created_at)` — provider attempt timeline
 - `follows(user_id)` — dashboard feeds
 
 ## Migration Notes
 
 - pgvector extension enabled per Neon branch; embedding dimension fixed at 1536 until a model change forces a migration (re-embed strategy documented in [architecture.md](./architecture.md)).
 - All enums via Drizzle `pgEnum`; JSONB payloads validated by Zod schemas in `packages/core` before insert.
+- Migration `0007_conscious_zaladane` adds the `outlets.source_kind` provenance lane used to qualify analysis and briefing evidence.

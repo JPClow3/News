@@ -8,7 +8,7 @@ export const metadata = {
 
 export default function OutletsPage() {
   return (
-    <main className="mx-auto max-w-[1400px] px-4 pb-24 pt-6 sm:px-6 sm:pt-8">
+    <main className="mx-auto max-w-[1400px] px-4 pb-32 pt-6 sm:px-6 sm:pb-24 sm:pt-8">
       <OutletsDirectory />
     </main>
   );

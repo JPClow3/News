@@ -51,6 +51,7 @@ describe("topic view data loader", () => {
         title: "A live article",
         author: null,
         publishedAt: "2026-08-29T10:00:00.000Z",
+        fetchedAt: "2026-08-29T10:01:00.000Z",
         wordCount: 440,
         url: "https://example.test/a-live-article",
       },
@@ -67,7 +68,9 @@ describe("topic view data loader", () => {
 
     expect(result.source).toBe("database");
     if (result.source !== "database" || !result.data) throw new Error("expected database data");
-    expect(result.data.topic.situationMd).toContain("has not been generated");
+    expect(result.data.topic.situationMd).toContain("No provider-generated briefing is available yet");
+    expect(result.data.topic.provenance.briefingStatus).toBe("evidence");
+    expect(result.data.topic.provenance.reportsAvailable).toBe(1);
     expect(result.data.topic.audioBriefing).toBeUndefined();
     expect(result.data.articles).toEqual([
       expect.objectContaining({

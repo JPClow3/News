@@ -8,7 +8,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
-  Sparkles,
+  CirclePlus,
   type LucideIcon,
 } from "lucide-react";
 import type { Delta } from "@news/core";
@@ -20,10 +20,10 @@ const STYLE: Record<
   Delta["direction"],
   { Icon: LucideIcon; label: string; className: string }
 > = {
-  up: { Icon: ArrowUp, label: "Increased", className: "text-[var(--success)] bg-[#edf5ee] border-[#cfe3d4]" },
-  down: { Icon: ArrowDown, label: "Decreased", className: "text-[var(--danger)] bg-[#fbefed] border-[#efd0cc]" },
+  up: { Icon: ArrowUp, label: "Increased", className: "text-[var(--success)] bg-[var(--surface-success)] border-[#cfe3d4]" },
+  down: { Icon: ArrowDown, label: "Decreased", className: "text-[var(--danger)] bg-[var(--surface-danger)] border-[#efd0cc]" },
   flat: { Icon: ArrowRight, label: "Unchanged", className: "text-[var(--muted)] bg-[var(--background)] border-[var(--card-border)]" },
-  new: { Icon: Sparkles, label: "New Factor", className: "text-[var(--warning)] bg-[#fbf3e6] border-[#ead9bf]" },
+  new: { Icon: CirclePlus, label: "New Factor", className: "text-[var(--warning)] bg-[var(--surface-warning)] border-[#ead9bf]" },
 };
 
 export function DeltasList({
@@ -59,7 +59,7 @@ export function DeltasList({
           type="button"
           onClick={() => setFilterDirection("all")}
           className={cn(
-            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+            "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
             filterDirection === "all"
               ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm"
               : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
@@ -72,10 +72,10 @@ export function DeltasList({
             type="button"
             onClick={() => setFilterDirection("up")}
             className={cn(
-              "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "up"
-                ? "bg-[#edf5ee] text-[var(--success)] border border-[#cfe3d4]"
-                : "text-[var(--muted)] hover:bg-[#edf5ee] hover:text-[var(--success)]",
+                ? "bg-[var(--surface-success)] text-[var(--success)] border border-[#cfe3d4]"
+                : "text-[var(--muted)] hover:bg-[var(--surface-success)] hover:text-[var(--success)]",
             )}
           >
             <ArrowUp className="size-3.5" aria-hidden /> Increased ({countByDir.up})
@@ -86,10 +86,10 @@ export function DeltasList({
             type="button"
             onClick={() => setFilterDirection("down")}
             className={cn(
-              "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "down"
-                ? "bg-[#fbefed] text-[var(--danger)] border border-[#efd0cc]"
-                : "text-[var(--muted)] hover:bg-[#fbefed] hover:text-[var(--danger)]",
+                ? "bg-[var(--surface-danger)] text-[var(--danger)] border border-[#efd0cc]"
+                : "text-[var(--muted)] hover:bg-[var(--surface-danger)] hover:text-[var(--danger)]",
             )}
           >
             <ArrowDown className="size-3.5" aria-hidden /> Decreased ({countByDir.down})
@@ -100,7 +100,7 @@ export function DeltasList({
             type="button"
             onClick={() => setFilterDirection("flat")}
             className={cn(
-              "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "flat"
                 ? "bg-[var(--card)] text-[var(--foreground)]"
                 : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
@@ -114,13 +114,13 @@ export function DeltasList({
             type="button"
             onClick={() => setFilterDirection("new")}
             className={cn(
-              "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               filterDirection === "new"
-                ? "bg-[#fbf3e6] text-[var(--warning)] border border-[#ead9bf]"
-                : "text-[var(--muted)] hover:bg-[#fbf3e6] hover:text-[var(--warning)]",
+                ? "bg-[var(--surface-warning)] text-[var(--warning)] border border-[#ead9bf]"
+                : "text-[var(--muted)] hover:bg-[var(--surface-warning)] hover:text-[var(--warning)]",
             )}
           >
-            <Sparkles className="size-3.5" aria-hidden /> New ({countByDir.new})
+            <CirclePlus className="size-3.5" aria-hidden /> New ({countByDir.new})
           </button>
         )}
       </div>

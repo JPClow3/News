@@ -18,8 +18,11 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
+    "@news/analysis": "workspace:*",
     "@news/core": "workspace:*",
     "@news/db": "workspace:*",
+    "@news/briefing": "workspace:*",
+    "@news/clustering": "workspace:*",
     "@news/ingestion": "workspace:*",
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-tabs": "^1.1.12",

@@ -7,6 +7,7 @@ export type RssItem = {
   author: string | null;
   publishedAt: Date;
   excerpt: string | null;
+  categories: string[];
 };
 
 const parser = new XMLParser({
@@ -83,6 +84,31 @@ function pickLink(node: unknown): string | null {
   return pickText(obj);
 }
 
+function pickAlternateLink(node: unknown): string | null {
+  const nodes = Array.isArray(node) ? node : [node];
+  for (const entry of nodes) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    if (obj["@_rel"] === "alternate") {
+      const href = obj["@_href"];
+      if (typeof href === "string" && href.trim()) return href.trim();
+    }
+  }
+  return pickLink(node);
+}
+
+function pickCategories(node: unknown): string[] {
+  const nodes = Array.isArray(node) ? node : [node];
+  return nodes
+    .map((entry) => {
+      if (typeof entry === "string") return entry;
+      if (!entry || typeof entry !== "object") return null;
+      const obj = entry as Record<string, unknown>;
+      return pickText(obj["#text"] ?? obj["@_term"] ?? obj["@_label"]);
+    })
+    .filter((value): value is string => Boolean(value));
+}
+
 function parseDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const d = new Date(value);
@@ -90,8 +116,11 @@ function parseDate(value: string | null | undefined): Date | null {
 }
 
 function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
-  const url = pickLink(raw.link);
-  const description = pickText(raw.summary as unknown) ?? pickText(raw.content as unknown);
+  const url = pickAlternateLink(raw.link);
+  const description =
+    pickText(raw.summary as unknown) ??
+    pickText(raw.content as unknown) ??
+    pickText(raw["content:encoded"] as unknown);
   const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
@@ -111,18 +140,24 @@ function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
     author,
     publishedAt,
     excerpt: description,
+    categories: pickCategories(raw.category),
   };
 }
 
 function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
-  const url = pickText(raw.link as unknown) ?? pickLink(raw.link);
-  const description = pickText(raw.description as unknown);
+  const url = pickText(raw.link as unknown) ?? pickAlternateLink(raw.link);
+  const description =
+    pickText(raw.description as unknown) ??
+    pickText(raw["content:encoded"] as unknown) ??
+    pickText(raw.content as unknown);
   const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
   const publishedAt =
     parseDate(pickText(raw["pubDate"] as unknown)) ??
-    parseDate(pickText(raw["dc:date"] as unknown));
+    parseDate(pickText(raw["dc:date"] as unknown)) ??
+    parseDate(pickText(raw["published"] as unknown)) ??
+    parseDate(pickText(raw["updated"] as unknown));
 
   if (!publishedAt) return null;
 
@@ -137,6 +172,7 @@ function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
     author,
     publishedAt,
     excerpt: description,
+    categories: pickCategories(raw.category),
   };
 }
 
@@ -160,6 +196,19 @@ export function parseRssFeed(xml: string): RssItem[] {
     return list
       .filter((n): n is Record<string, unknown> => !!n && typeof n === "object")
       .map(normalizeAtomItem)
+      .filter((n): n is RssItem => n !== null);
+  }
+
+  // RSS 1.0 uses an rdf:RDF root and keeps item nodes alongside channel.
+  // Several institutional and public-service publishers still expose this
+  // format, so accepting it improves recall without a separate parser.
+  const rdf = parsed["rdf:RDF"] as Record<string, unknown> | undefined;
+  if (rdf) {
+    const rawItems = rdf.item;
+    const list = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : [];
+    return list
+      .filter((n): n is Record<string, unknown> => !!n && typeof n === "object")
+      .map(normalizeRssItem)
       .filter((n): n is RssItem => n !== null);
   }
 

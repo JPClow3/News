@@ -1,0 +1,2 @@
+CREATE TYPE "public"."source_kind" AS ENUM('publisher', 'first_party', 'research', 'government', 'wire', 'aggregator', 'social', 'unknown');--> statement-breakpoint
+ALTER TABLE "outlets" ADD COLUMN "source_kind" "source_kind" DEFAULT 'publisher' NOT NULL;

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-labelledby="title desc">
+  <title id="title">Signal Ledger mark</title>
+  <desc id="desc">Two ledger pages with a rising signal line and a coral marker.</desc>
+  <rect width="48" height="48" rx="14" fill="#22344A"/>
+  <path d="M11.5 11.5h9.25c2.35 0 4.25 1.9 4.25 4.25v20.75h-11.5A2.75 2.75 0 0 1 10.75 33.75v-19.5a2.75 2.75 0 0 1 .75-2.75Z" fill="#FFFDF9"/>
+  <path d="M26.75 15.75c0-2.35 1.9-4.25 4.25-4.25h5.5a1.75 1.75 0 0 1 1.75 1.75v20.5a2.75 2.75 0 0 1-2.75 2.75h-8.75v-20.75Z" fill="#E5F2F5"/>
+  <path d="M25 16v20.5" stroke="#22344A" stroke-width="1.5"/>
+  <path d="M14.25 29.5h4.5l3-4.25 3 2.25 4.75-7 3 2.25" fill="none" stroke="#318CAF" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+  <circle cx="32.5" cy="20.5" r="2.5" fill="#D47C6D"/>
+</svg>

@@ -7,6 +7,7 @@ export type ClusterArticle = {
 export type ArticleCluster = {
   id: string;
   articleIds: string[];
+  similarities: Record<string, number>;
   firstSeenAt: Date;
   lastUpdatedAt: Date;
 };
@@ -45,6 +46,7 @@ export function clusterArticles(
   const threshold = options.similarityThreshold ?? 0.82;
   const articles = input
     .filter((article) => now.getTime() - article.publishedAt.getTime() <= windowMs)
+    .filter((article, index, all) => all.findIndex((candidate) => candidate.id === article.id) === index)
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime() || a.id.localeCompare(b.id));
   const clusters: Array<ArticleCluster & { representative: number[] }> = [];
 
@@ -62,12 +64,14 @@ export function clusterArticles(
     }
     if (best) {
       best.articleIds.push(article.id);
+      best.similarities[article.id] = bestScore;
       best.firstSeenAt = new Date(Math.min(best.firstSeenAt.getTime(), article.publishedAt.getTime()));
       best.lastUpdatedAt = new Date(Math.max(best.lastUpdatedAt.getTime(), article.publishedAt.getTime()));
     } else {
       clusters.push({
         id: `cluster-${article.id}`,
         articleIds: [article.id],
+        similarities: { [article.id]: 1 },
         firstSeenAt: article.publishedAt,
         lastUpdatedAt: article.publishedAt,
         representative: article.embedding,

@@ -80,8 +80,9 @@ export type RichTopic = {
     model: string;
     lastUpdated: string;
     factCheckScore: number | null;
-    briefingStatus?: "generated" | "pending";
+    briefingStatus?: "generated" | "evidence" | "pending";
     confidenceLabel?: string;
+    reportsAvailable?: number;
   };
   audioBriefing?: {
     durationSeconds: number;

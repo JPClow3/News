@@ -1,5 +1,6 @@
 import type { MockArticle, RichTopic } from "@/lib/mock-data";
 import { getExactTopicBySlug } from "@/lib/mock-data";
+import { buildExtractiveDigest } from "@news/briefing";
 import { getTopicBySlug, getTopicIntelligence, listArticlesForTopic } from "./db";
 import { getRuntimeBindings } from "./runtime-env";
 
@@ -24,10 +25,30 @@ function createLiveTopic(
 ): RichTopic {
   const mockTopic = getExactTopicBySlug(databaseTopic.slug);
   const latestPublishedAt = rows[0]?.publishedAt;
-  const outletCount = new Set(rows.map((article) => article.outletId)).size;
+  const outletCount = new Set(rows.filter((article) => !article.dedupeOf).map((article) => article.outletId)).size;
+  const eventIdByArticle = new Map(
+    intelligence.events.flatMap((event) => event.articleIds.map((articleId) => [articleId, event.id] as const)),
+  );
 
   const latestBriefing = intelligence.latestBriefing;
   const deltas = intelligence.deltas.map((delta) => ({ ...delta }));
+  const digest = latestBriefing
+    ? null
+    : buildExtractiveDigest(
+        databaseTopic.displayName,
+        rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          outletName: row.outletName,
+          sourceKind: row.outletSourceKind,
+          eventId: eventIdByArticle.get(row.id) ?? null,
+          dedupeOf: row.dedupeOf ?? null,
+          excerpt: row.excerpt,
+          publishedAt: row.publishedAt,
+          url: row.url,
+        })),
+      );
+  const fallbackHasEvidence = Boolean(digest?.articleCount);
 
   return {
     slug: databaseTopic.slug,
@@ -38,15 +59,20 @@ function createLiveTopic(
       mockTopic?.description ??
       `Live reporting feed for ${databaseTopic.displayName}.`,
     isFollowedDefault: mockTopic?.isFollowedDefault ?? false,
-    situationMd: latestBriefing?.situationMd ??
+    situationMd: latestBriefing?.situationMd ?? digest?.situationMd ??
       "Live reporting is connected. The Signal Ledger briefing has not been generated for this topic yet.",
     keyTakeaways: [],
     provenance: {
       articlesAnalyzed: Object.keys(intelligence.analyses).length,
       outletsScanned: outletCount,
-      model: latestBriefing?.modelId ?? "No briefing model run yet",
-      briefingStatus: latestBriefing ? "generated" : "pending",
-      confidenceLabel: latestBriefing ? "Confidence not scored" : "Briefing pending",
+      model: latestBriefing?.modelId ?? (fallbackHasEvidence ? "Extractive evidence digest v1" : "No briefing model run yet"),
+      briefingStatus: latestBriefing ? "generated" : fallbackHasEvidence ? "evidence" : "pending",
+      confidenceLabel: latestBriefing
+        ? "Confidence not scored"
+        : fallbackHasEvidence
+          ? "Claims linked to source text"
+          : "Briefing pending",
+      reportsAvailable: rows.length,
       lastUpdated: latestBriefing
         ? new Date(latestBriefing.updatedAt).toLocaleString("en", {
             dateStyle: "medium",

@@ -1,13 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { Calendar, Check, Clock, Info, Share2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertCircle, Calendar, Check, Clock, Info, Share2 } from "lucide-react";
 import type { MockArticle, RichTopic } from "@/lib/mock-data";
 import { AudioBriefingPlayer } from "./audio-briefing";
 import { ChangeSummary } from "./change-summary";
 import { Button } from "./ui/button";
 
 function briefingTitle(topic: RichTopic, historyIndex: number) {
+  if (topic.provenance.briefingStatus === "evidence") {
+    return "The latest reports, linked for quick review.";
+  }
   if (topic.provenance.briefingStatus === "pending") {
     return "A briefing will appear after the first analysis run.";
   }
@@ -23,8 +26,38 @@ function briefingTitle(topic: RichTopic, historyIndex: number) {
 }
 
 function briefingExcerpt(situation: string) {
-  const sentences = situation.match(/[^.!?]+[.!?]+/g);
-  return sentences?.slice(0, 2).join(" ").trim() || situation;
+  const maskedLinks = situation.replace(/\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/g, (link) => " ".repeat(link.length));
+  const sentences = [...maskedLinks.matchAll(/[^.!?]+[.!?]+/g)].slice(0, 2);
+  const lastSentence = sentences.at(-1);
+  if (!lastSentence || lastSentence.index === undefined) return situation;
+  return situation.slice(0, lastSentence.index + lastSentence[0].length).trim();
+}
+
+function renderBriefingExcerpt(situation: string): ReactNode {
+  const excerpt = briefingExcerpt(situation);
+  const parts: ReactNode[] = [];
+  const linkPattern = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  let linkIndex = 0;
+  while ((match = linkPattern.exec(excerpt)) !== null) {
+    if (match.index > cursor) parts.push(excerpt.slice(cursor, match.index));
+    parts.push(
+      <a
+        key={`briefing-citation-${linkIndex}`}
+        href={match[2]}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="font-medium text-[var(--accent-deep)] underline decoration-[var(--accent)]/45 underline-offset-2 hover:text-[var(--foreground)]"
+      >
+        {match[1]}
+      </a>,
+    );
+    cursor = match.index + match[0].length;
+    linkIndex += 1;
+  }
+  if (cursor < excerpt.length) parts.push(excerpt.slice(cursor));
+  return parts.length > 0 ? parts : excerpt;
 }
 
 export function SituationBriefing({
@@ -38,6 +71,7 @@ export function SituationBriefing({
 }) {
   const [selectedHistoryIndex, setSelectedHistoryIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const [showWhy, setShowWhy] = useState(false);
 
   const activeBriefing = topic.historical?.[selectedHistoryIndex] || {
@@ -48,16 +82,26 @@ export function SituationBriefing({
     eventsCount: topic.events.length,
   };
 
-  const handleCopySummary = () => {
+  const handleCopySummary = async () => {
     const textToCopy = `# ${topic.displayName} — Situation Briefing (${activeBriefing.date})\n\n${activeBriefing.situationMd}\n\nKey Takeaways:\n${(
       activeBriefing.keyTakeaways || []
     )
       .map((takeaway) => `- ${takeaway}`)
       .join("\n")}\n\nProvenance: ${topic.provenance.articlesAnalyzed} articles analyzed via ${topic.provenance.model}`;
 
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(textToCopy);
+      setCopyError(false);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setCopyError(true);
+    }
+    window.setTimeout(() => {
+      setCopied(false);
+      setCopyError(false);
+    }, 2000);
   };
 
   return (
@@ -96,6 +140,11 @@ export function SituationBriefing({
                 <Check className="size-3.5 text-[var(--success)]" />
                 <span className="text-[var(--success)]">Copied</span>
               </>
+            ) : copyError ? (
+              <>
+                <AlertCircle className="size-3.5 text-[var(--danger)]" />
+                <span className="text-[var(--danger)]">Copy unavailable</span>
+              </>
             ) : (
               <>
                 <Share2 className="size-3.5" />
@@ -131,17 +180,17 @@ export function SituationBriefing({
               {briefingTitle(topic, selectedHistoryIndex)}
             </h3>
             <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--foreground)]/85">
-              {briefingExcerpt(activeBriefing.situationMd)}
+              {renderBriefingExcerpt(activeBriefing.situationMd)}
             </p>
           </div>
 
           <div className="border-t border-[var(--card-border)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-            <p className="inline-flex items-center gap-1.5 rounded-full border border-[#ead9bf] bg-[#fbf3e6] px-2.5 py-1 text-xs font-semibold text-[var(--warning)]">
+            <p className="inline-flex items-center gap-1.5 rounded-md border border-[#ead9bf] bg-[var(--surface-warning)] px-2.5 py-1 text-xs font-semibold text-[var(--warning)]">
               {topic.provenance.confidenceLabel ?? "Confidence: moderate"}
               <Info className="size-3" aria-hidden />
             </p>
             <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
-              Built from {topic.provenance.articlesAnalyzed} reports across {topic.provenance.outletsScanned} outlets. The picture is still developing.
+              Built from {topic.provenance.reportsAvailable ?? topic.provenance.articlesAnalyzed} reports across {topic.provenance.outletsScanned} outlets. The picture is still developing.
             </p>
           </div>
         </div>

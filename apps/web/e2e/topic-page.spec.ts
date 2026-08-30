@@ -61,7 +61,7 @@ test.describe("Signal Ledger UI & UX", () => {
     await page.goto("/outlets");
 
     await expect(page.getByRole("heading", { name: /Media Bias & Reliability Map/ })).toBeVisible();
-    await expect(page.getByText("Global Media Spectrum")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Global Media Spectrum", exact: true })).toBeVisible();
     await expect(page.getByText("Reuters").first()).toBeVisible();
     await expect(page.getByText("Associated Press").first()).toBeVisible();
     await expect(page.getByText("The Wall Street Journal").first()).toBeVisible();
@@ -71,7 +71,7 @@ test.describe("Signal Ledger UI & UX", () => {
     await page.goto("/");
 
     // Search filter
-    const searchInput = page.getByPlaceholder("Search articles by headline or outlet...");
+    const searchInput = page.getByPlaceholder("Search reports…");
     await expect(searchInput).toBeVisible();
     await searchInput.fill("Reuters");
 

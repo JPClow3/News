@@ -27,11 +27,43 @@ describe("createDefaultFetcher", () => {
     expect(receivedHeaders?.get("if-modified-since")).toBe("Sat, 29 Aug 2026 14:00:00 GMT");
   });
 
+  it("allows source-specific negotiation headers", async () => {
+    let receivedHeaders: Headers | undefined;
+    const impl: HttpFetch = async (_url, init) => {
+      receivedHeaders = new Headers(init?.headers);
+      return new Response("feed", { status: 200 });
+    };
+
+    await createDefaultFetcher(impl).fetchFeed!(
+      "https://example.test/strict-feed.xml",
+      undefined,
+      { accept: "*/*", userAgent: "curl/8.0 news-bot/0.1 (+ingest)" },
+    );
+
+    expect(receivedHeaders?.get("accept")).toBe("*/*");
+    expect(receivedHeaders?.get("user-agent")).toBe("curl/8.0 news-bot/0.1 (+ingest)");
+  });
+
   it("retries transient HTTP failures", async () => {
     let calls = 0;
     const impl: HttpFetch = async () => {
       calls += 1;
       return calls === 1 ? new Response("busy", { status: 503 }) : new Response("feed", { status: 200 });
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { timeoutMs: 100, maxAttempts: 2 }).fetchText("https://example.test/feed.xml"),
+    ).resolves.toBe("feed");
+    expect(calls).toBe(2);
+  });
+
+  it("honors Retry-After on rate-limited feeds", async () => {
+    let calls = 0;
+    const impl: HttpFetch = async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response("slow down", { status: 429, headers: { "retry-after": "0" } })
+        : new Response("feed", { status: 200 });
     };
 
     await expect(

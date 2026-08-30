@@ -10,12 +10,15 @@
  * English-first in v1. Non-English outlets can be added as the seed topic set
  * grows; until then, the bias document's calibration rules apply.
  */
+import type { SourceKind } from "@news/core";
 
 export type OutletRating = "high" | "medium" | "low";
 
 export type SeedOutlet = {
   name: string;
   domain: string;
+  /** Provenance lane used to qualify cross-source digestion. */
+  sourceKind?: SourceKind;
   baselineLean: number; // -100 (far left) .. +100 (far right)
   baselineSource: string;
   baselineConfidence: number; // 0..100
@@ -46,13 +49,13 @@ export const SEED_OUTLETS: readonly SeedOutlet[] = [
   { name: "CNN", domain: "cnn.com", baselineLean: -20, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "medium", rssUrl: "http://rss.cnn.com/rss/edition.rss", country: "US" },
   { name: "The Atlantic", domain: "theatlantic.com", baselineLean: -18, baselineSource: "allsides-2026-01", baselineConfidence: 75, rating: "high", rssUrl: "https://www.theatlantic.com/feed/all/", country: "US" },
   { name: "Politico", domain: "politico.com", baselineLean: -15, baselineSource: "allsides-2026-01", baselineConfidence: 78, rating: "high", rssUrl: "https://www.politico.com/rss/politicopicks.xml", country: "US" },
-  { name: "Reuters", domain: "reuters.com", baselineLean: -8, baselineSource: "allsides-2026-01", baselineConfidence: 88, rating: "high", rssUrl: "https://feeds.reuters.com/Reuters/worldNews", country: "UK" },
+  { name: "Reuters", domain: "reuters.com", sourceKind: "wire", baselineLean: -8, baselineSource: "allsides-2026-01", baselineConfidence: 88, rating: "high", rssUrl: "https://feeds.reuters.com/Reuters/worldNews", country: "UK" },
   { name: "The Boston Globe", domain: "bostonglobe.com", baselineLean: -22, baselineSource: "allsides-2026-01", baselineConfidence: 75, rating: "high", country: "US" },
   { name: "The New Yorker", domain: "newyorker.com", baselineLean: -25, baselineSource: "allsides-2026-01", baselineConfidence: 75, rating: "high", rssUrl: "https://www.newyorker.com/feed/everything", country: "US" },
   { name: "Bloomberg", domain: "bloomberg.com", baselineLean: -12, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", rssUrl: "https://feeds.bloomberg.com/markets/news.rss", country: "US" },
 
   // ── Center ───────────────────────────────────────────────────────
-  { name: "Associated Press", domain: "apnews.com", baselineLean: -3, baselineSource: "allsides-2026-01", baselineConfidence: 90, rating: "high", rssUrl: "https://feeds.apnews.com/rss/apf-topnews", country: "US" },
+  { name: "Associated Press", domain: "apnews.com", sourceKind: "wire", baselineLean: -3, baselineSource: "allsides-2026-01", baselineConfidence: 90, rating: "high", rssUrl: "https://feeds.apnews.com/rss/apf-topnews", country: "US" },
   { name: "Wall Street Journal", domain: "wsj.com", baselineLean: 5, baselineSource: "allsides-2026-01", baselineConfidence: 82, rating: "high", rssUrl: "https://feeds.a.dj.com/rss/RSSWorldNews.xml", country: "US" },
   { name: "USA Today", domain: "usatoday.com", baselineLean: 0, baselineSource: "allsides-2026-01", baselineConfidence: 75, rating: "medium", rssUrl: "http://rssfeeds.usatoday.com/UsatodaycomNation-TopStories", country: "US" },
   { name: "Axios", domain: "axios.com", baselineLean: -5, baselineSource: "allsides-2026-01", baselineConfidence: 75, rating: "high", rssUrl: "https://www.axios.com/feeds/feed.rss", country: "US" },
@@ -107,20 +110,123 @@ export const SEED_TOPICS = [
     query: {
       rssFeeds: [
         "https://feeds.bbci.co.uk/news/world/europe/rss.xml",
+        "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "https://feeds.npr.org/1001/rss.xml",
         "https://rss.nytimes.com/services/xml/rss/nyt/Europe.xml",
         "https://www.theguardian.com/world/ukraine/rss",
         "https://www.aljazeera.com/xml/rss/all.xml",
         "https://www.france24.com/en/rss",
         "https://rss.dw.com/xml/rss-en-all",
+        "https://www.bellingcat.com/feed/",
+        "https://www.unocha.org/rss.xml",
+        "https://feeds.washingtonpost.com/rss/world",
+        "https://www.nationalreview.com/feed/",
+        "https://www.abc.net.au/news/feed/51120/rss.xml",
+        "https://www.cbc.ca/webfeed/rss/rss-topstories",
+        "https://www.scmp.com/rss/91/feed/",
       ],
       rssSources: [
         {
-          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(ukraine%20OR%20russia%20OR%20zelensky%20OR%20putin)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          url: "https://feeds.bbci.co.uk/news/world/europe/rss.xml",
+          fallbackUrls: ["https://feeds.bbci.co.uk/news/world/rss.xml"],
+        },
+        {
+          // RFE/RL publishes this as a topic-scoped conflict feed; keep its
+          // Ukraine feed as a fallback when the aggregate lane is unavailable.
+          url: "https://www.rferl.org/api/zbgvmtl-vomx-tpeq_kmr",
+          fallbackUrls: ["https://www.rferl.org/api/zviipl-vomx-tpeugmm"],
           keywordFilter: false,
-          fetchTimeoutMs: 45000,
-          fetchMaxAttempts: 1,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.nationalreview.com/feed/",
+          fallbackUrls: ["https://www.politico.eu/feed/"],
+        },
+        {
+          // OCHA currently negotiates this feed only with a wildcard Accept
+          // header under the Worker/undici fetch implementation.
+          url: "https://www.unocha.org/rss.xml",
+          sourceKind: "government",
+          accept: "*/*",
+          userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // CBC closes the HTTP/2 stream for the broad RSS Accept header;
+          // wildcard negotiation keeps this shared top-stories lane usable.
+          url: "https://www.cbc.ca/webfeed/rss/rss-topstories",
+          accept: "*/*",
+          userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Local Ukrainian reporting adds on-the-ground coverage that broad
+          // international feeds can miss.
+          url: "https://kyivindependent.com/news-archive/rss/",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Ukrinform is a high-volume Ukrainian newswire; keep the general
+          // topic keyword gate because this feed also carries non-war news.
+          url: "https://www.ukrinform.net/rss/block-lastnews",
+          sourceKind: "wire",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // The former latest-news feed is valid XML but stopped advancing;
+          // the war-scoped feed is current and keeps this lane focused
+          // without relying on broad keyword matching.
+          url: "https://united24media.com/rss/rubrics/war-in-ukraine.rss",
+          fallbackUrls: ["https://united24media.com/rss/rubrics/world.rss"],
+          fallbackKeywordFilter: true,
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // RFI and The Independent expose topic-scoped Ukraine feeds, so
+          // their publisher taxonomy is the relevance signal.
+          url: "https://www.rfi.fr/en/tag/ukraine/rss",
+          // Keep a broad RFI alternate available when the topic feed is quiet
+          // or its validator returns 304; relevance is re-applied locally.
+          fallbackUrls: ["https://www.rfi.fr/en/rss"],
+          fallbackKeywordFilter: true,
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.independent.co.uk/topic/ukraine/rss",
+          keywordFilter: false,
+          maxItems: 20,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.theguardian.com/world/ukraine/rss",
+          fallbackUrls: ["https://www.theguardian.com/international/rss"],
         },
       ],
+      // Optional broad discovery lane. It activates only when NEWS_API_KEY is
+      // configured; publisher RSS remains the credential-free baseline.
+      newsApi: {
+        query: "Ukraine OR Russia OR Zelensky OR Putin OR Donbas OR Crimea",
+        language: "en",
+        searchIn: ["title", "description", "content"],
+        pageSize: 100,
+        fetchTimeoutMs: 15000,
+        fetchMaxAttempts: 2,
+      },
       keywords: [
         "ukraine",
         "kyiv",
@@ -134,7 +240,12 @@ export const SEED_TOPICS = [
         "luhansk",
         "pokrovsk",
         "drone strike",
+        "ukrainian",
+        "russian",
+        "moscow",
       ],
+      maxAgeHours: 72,
+      maxItemsPerFeed: 100,
     },
   },
   {
@@ -149,15 +260,98 @@ export const SEED_TOPICS = [
         "https://feeds.bbci.co.uk/news/technology/rss.xml",
         "https://www.theguardian.com/technology/artificialintelligenceai/rss",
         "https://techcrunch.com/feed/",
+        "https://feeds.npr.org/1019/rss.xml",
+        "https://api.axios.com/feed/",
+        "https://www.bloomberg.com/feeds/markets/news.rss",
+        "https://www.wired.com/feed/rss",
+        "https://www.ft.com/rss/home",
       ],
       rssSources: [
         {
-          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(%22artificial%20intelligence%22%20OR%20%22AI%20Act%22%20OR%20OpenAI%20OR%20Anthropic%20OR%20%22frontier%20model%22)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          url: "https://www.theguardian.com/technology/artificialintelligenceai/rss",
+          fallbackUrls: ["https://www.theguardian.com/international/rss"],
+        },
+        {
+          url: "https://feeds.npr.org/1019/rss.xml",
+          fallbackUrls: ["https://feeds.npr.org/1001/rss.xml"],
+        },
+        {
+          // The Register exposes an official topic-scoped RSS remapper for
+          // its AI + ML section; do not discard valid specialist headlines
+          // merely because they omit one of the general topic keywords.
+          url: "https://api.theregister.com/api/v1/article?limit=25&orderBy=published&query=tag%3A%22ai%20and%20ml%22&remapper=rss&site_id=2",
           keywordFilter: false,
-          fetchTimeoutMs: 45000,
-          fetchMaxAttempts: 1,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // A topic-scoped specialist feed improves recall for AI reporting
+          // whose headlines use product or research names instead of the
+          // general topic keyword list.
+          url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://techcrunch.com/category/artificial-intelligence/feed/",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://arstechnica.com/ai/feed/",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.wired.com/feed/tag/ai/latest/rss",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // First-party research/product feeds improve recall for releases
+          // that general technology desks may cover later or not at all.
+          url: "https://openai.com/news/rss.xml",
+          sourceKind: "first_party",
+          keywordFilter: false,
+          maxItems: 40,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://deepmind.google/blog/feed/basic/",
+          sourceKind: "first_party",
+          keywordFilter: false,
+          maxItems: 40,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Nature's machine-learning feed is research evidence, not general
+          // reporting; retain it for primary technical developments.
+          url: "https://www.nature.com/subjects/machine-learning.rss",
+          sourceKind: "research",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
         },
       ],
+      newsApi: {
+        query: '"artificial intelligence" OR OpenAI OR Anthropic OR "AI Act" OR "frontier model" OR antitrust',
+        language: "en",
+        searchIn: ["title", "description", "content"],
+        pageSize: 100,
+        fetchTimeoutMs: 15000,
+        fetchMaxAttempts: 2,
+      },
       keywords: [
         "openai",
         "anthropic",
@@ -167,7 +361,16 @@ export const SEED_TOPICS = [
         "ai act",
         "ai regulation",
         "alignment",
+        "artificial intelligence",
+        "generative ai",
+        "machine learning",
+        "foundation model",
+        "compute",
+        "semiconductor",
+        "antitrust",
       ],
+      maxAgeHours: 72,
+      maxItemsPerFeed: 100,
     },
   },
   {
@@ -180,15 +383,90 @@ export const SEED_TOPICS = [
         "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
         "https://rss.dw.com/xml/rss-en-science",
         "https://www.france24.com/en/environment/rss",
+        "https://feeds.npr.org/1128/rss.xml",
+        "https://www.abc.net.au/news/feed/51120/rss.xml",
+        "https://www.cbc.ca/webfeed/rss/rss-topstories",
+        "https://www.theguardian.com/international/rss",
+        "https://www.scmp.com/rss/91/feed/",
+        "https://api.axios.com/feed/",
       ],
       rssSources: [
         {
-          url: "https://api.gdeltproject.org/api/v2/doc/doc?query=(%22climate%20change%22%20OR%20%22renewable%20energy%22%20OR%20emissions%20OR%20solar%20OR%20wind)&mode=artlist&maxrecords=50&format=rss&sort=datedesc&timespan=1d",
+          url: "https://www.theguardian.com/environment/climate-crisis/rss",
+          fallbackUrls: ["https://www.theguardian.com/international/rss"],
+        },
+        {
+          url: "https://rss.dw.com/xml/rss-en-science",
+          fallbackUrls: ["https://rss.dw.com/xml/rss-en-all"],
+        },
+        {
+          url: "https://www.france24.com/en/environment/rss",
+          fallbackUrls: ["https://www.france24.com/en/rss"],
+        },
+        {
+          url: "https://feeds.npr.org/1128/rss.xml",
+          fallbackUrls: ["https://feeds.npr.org/1001/rss.xml"],
+        },
+        {
+          // Carbon Brief is a specialist climate-and-energy publication, so
+          // the feed itself is already scoped to this topic.
+          url: "https://www.carbonbrief.org/feed/",
+          fallbackUrls: ["https://www.theguardian.com/environment/climate-crisis/rss"],
           keywordFilter: false,
-          fetchTimeoutMs: 45000,
-          fetchMaxAttempts: 1,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Keep CBC's shared top-stories lane on the negotiation that avoids
+          // its HTTP/2 stream reset under Worker/undici.
+          url: "https://www.cbc.ca/webfeed/rss/rss-topstories",
+          accept: "*/*",
+          userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Specialist climate reporting adds investigative and explanatory
+          // coverage beyond the general environment desks.
+          url: "https://e360.yale.edu/feed.xml",
+          sourceKind: "research",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://insideclimatenews.org/feed/",
+          sourceKind: "publisher",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://grist.org/feed/",
+          sourceKind: "publisher",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://yaleclimateconnections.org/feed/",
+          sourceKind: "research",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
         },
       ],
+      newsApi: {
+        query: '"climate change" OR "renewable energy" OR emissions OR solar OR wind OR battery OR nuclear',
+        language: "en",
+        searchIn: ["title", "description", "content"],
+        pageSize: 100,
+        fetchTimeoutMs: 15000,
+        fetchMaxAttempts: 2,
+      },
       keywords: [
         "renewable energy",
         "ev transition",
@@ -198,7 +476,17 @@ export const SEED_TOPICS = [
         "solar",
         "wind",
         "grid",
+        "climate change",
+        "renewable",
+        "battery",
+        "nuclear",
+        "electric vehicle",
+        "hydrogen",
+        "adaptation",
+        "carbon",
       ],
+      maxAgeHours: 72,
+      maxItemsPerFeed: 100,
     },
   },
 ] as const;

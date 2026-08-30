@@ -1,0 +1,49 @@
+name: Source health audit
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: Freshness window used for telemetry (hours)
+        required: false
+        default: "72"
+        type: string
+
+concurrency:
+  group: source-audit
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit configured news sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit source transport, parsing, and freshness
+        env:
+          MAX_AGE_HOURS: ${{ inputs.max_age_hours || '72' }}
+        run: |
+          set -o pipefail
+          pnpm audit:feeds -- --max-age-hours "$MAX_AGE_HOURS" | tee feed-audit.json
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feed-audit-${{ github.run_id }}
+          path: feed-audit.json
+          if-no-files-found: ignore
+          retention-days: 14

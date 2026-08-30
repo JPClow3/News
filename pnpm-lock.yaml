@@ -21,6 +21,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@news/analysis':
+        specifier: workspace:*
+        version: link:../../packages/analysis
+      '@news/briefing':
+        specifier: workspace:*
+        version: link:../../packages/briefing
+      '@news/clustering':
+        specifier: workspace:*
+        version: link:../../packages/clustering
       '@news/core':
         specifier: workspace:*
         version: link:../../packages/core

@@ -60,14 +60,40 @@ pnpm deploy:cf --env staging
 pnpm deploy:cf
 ```
 
+From the repository root, `pnpm audit:feeds` checks every configured seed
+topic feed with bounded retries and the same RSS parser/headers used by the
+ingest worker. It exits non-zero when a configured source cannot be parsed.
+
 When `DATABASE_URL` is configured, `/` and `/topic/[slug]` load recent articles
 and outlet baselines from Postgres during the request. Without it, the local
-demo intentionally uses the fixture data in `src/lib/mock-data.ts`. The live
-article feed currently reports briefing and analysis as pending until the
-clustering, analysis, and briefing workers are implemented.
+demo intentionally uses the fixture data in `src/lib/mock-data.ts`. A live
+topic shows a linked extractive evidence digest until the provider-backed
+briefing is available; the hourly intelligence worker validates and persists
+analysis and briefing output when `OPENAI_API_KEY` is configured.
+
+Ingestion uses curated publisher RSS/Atom feeds as its credential-free baseline.
+Each source may declare fallback feed URLs, and invalid `200` HTML responses are
+treated as failures instead of empty feeds. If `NEWS_API_KEY` is configured,
+topic queries also use the optional News API discovery lane; its key is sent in
+the `X-Api-Key` header and is never placed in the request URL. Discovery follows
+the provider's `totalResults` through a bounded page window and retains earlier
+pages when a later page fails, with truncation and partial-result counters in
+the ingest run metrics. If embedding enrichment is unavailable, ingest still
+persists source evidence and returns a partial run so the extractive digest can
+continue to work; later runs can repair the missing vectors.
 
 Health endpoints:
 
 - `/api/health` — cheap liveness check.
 - `/api/health/ready` — returns `503` until the configured database answers a
-  probe.
+  probe and `SNAPSHOT_BUCKET` is available for durable collection. Its
+  `checks.intelligence` field reports whether optional OpenAI enrichment is
+  configured; missing enrichment does not prevent extractive evidence capture.
+- `/api/health/pipeline` — returns per-topic ingest/cluster/analyze/brief
+  freshness from the durable run ledgers; returns `503` for missing, stale,
+  interrupted, partial, or failed stages.
+- `/api/cron/intelligence?stage=cluster|analyze|brief|all` — protected
+  intelligence trigger; local development may omit the cron secret. Clustering
+  does not require an LLM key, while analyze/brief do. Missing provider
+  configuration is recorded as a failed per-topic stage run rather than being
+  silently omitted from the pipeline ledger.

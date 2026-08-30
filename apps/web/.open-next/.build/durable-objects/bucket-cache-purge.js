@@ -1,6 +1,6 @@
 globalThis.openNextDebug = false;globalThis.openNextVersion = "4.0.2";globalThis.nextVersion = "15.5.23";
 
-// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_f7e304863cc8fe136ed9e77c75794186/node_modules/@opennextjs/cloudflare/dist/api/durable-objects/bucket-cache-purge.js
+// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_ded944bdf314a5c1e9c338de4d8bddf2/node_modules/@opennextjs/cloudflare/dist/api/durable-objects/bucket-cache-purge.js
 import { DurableObject } from "cloudflare:workers";
 
 // ../../node_modules/.pnpm/@opennextjs+aws@4.0.2_next@_52ff8c97c4dc360c0bc9081f85cc9aea/node_modules/@opennextjs/aws/dist/utils/error.js
@@ -62,10 +62,10 @@ function getOpenNextErrorLogLevel() {
   }
 }
 
-// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_f7e304863cc8fe136ed9e77c75794186/node_modules/@opennextjs/cloudflare/dist/api/cloudflare-context.js
+// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_ded944bdf314a5c1e9c338de4d8bddf2/node_modules/@opennextjs/cloudflare/dist/api/cloudflare-context.js
 var cloudflareContextSymbol = Symbol.for("__cloudflare-context__");
 
-// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_f7e304863cc8fe136ed9e77c75794186/node_modules/@opennextjs/cloudflare/dist/api/overrides/internal.js
+// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_ded944bdf314a5c1e9c338de4d8bddf2/node_modules/@opennextjs/cloudflare/dist/api/overrides/internal.js
 var debugCache = (name, ...args) => {
   if (process.env.NEXT_PRIVATE_DEBUG_CACHE) {
     console.log(`[${name}] `, ...args);
@@ -110,7 +110,7 @@ async function internalPurgeCacheByTags(env, tags) {
   }
 }
 
-// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_f7e304863cc8fe136ed9e77c75794186/node_modules/@opennextjs/cloudflare/dist/api/durable-objects/bucket-cache-purge.js
+// ../../node_modules/.pnpm/@opennextjs+cloudflare@1.19_ded944bdf314a5c1e9c338de4d8bddf2/node_modules/@opennextjs/cloudflare/dist/api/durable-objects/bucket-cache-purge.js
 var DEFAULT_BUFFER_TIME_IN_SECONDS = 5;
 var MAX_NUMBER_OF_TAGS_PER_PURGE = 100;
 var BucketCachePurge = class extends DurableObject {
