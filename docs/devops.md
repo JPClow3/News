@@ -38,7 +38,10 @@ pnpm deploy:prod            # opennextjs-cloudflare deploy (top-level = producti
 
 # ── Database
 pnpm db:generate            # drizzle-kit generate migrations
+pnpm db:migrate             # apply committed migrations to DATABASE_URL
 pnpm db:push                # push schema to DATABASE_URL target
+pnpm db:smoke               # seed Postgres and verify real ingest persistence
+pnpm app:smoke              # verify a production-style server refuses fixture news
 
 # ── Docker parity stack
 docker compose up -d        # web on :3000 + pgvector Postgres on :5432
@@ -58,6 +61,7 @@ flowchart LR
 
     CI --> Q["quality job<br/>lint · typecheck · test"]
     CI --> E2E["e2e job<br/>Playwright chromium"]
+    CI --> DB["database-smoke job<br/>pgvector migrations + ingest"]
     CI --> DOCKER["docker job<br/>image build smoke test"]
 
     CI2 --> GATE["quality-gate job"]
@@ -71,11 +75,12 @@ flowchart LR
 
 ### ci.yml — quality gates
 
-Runs on every pull request and push to `main`. Three parallel jobs:
+Runs on every pull request and push to `main`. Four parallel jobs:
 
-1. **quality** — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`.
+1. **quality** — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`, and a production data-boundary smoke with no database or fixture opt-in.
 2. **e2e** — Playwright chromium with browser cache; uploads `playwright-report/` artifact on failure.
-3. **docker** — builds the production image with GHA cache to catch Dockerfile regressions.
+3. **database-smoke** — starts pgvector Postgres, applies committed migrations, checks the same database/schema probe used by `/api/health/ready`, seeds the catalog, and runs a real collection persistence smoke through the native database adapter.
+4. **docker** — builds the production image with GHA cache to catch Dockerfile regressions.
 
 ### deploy.yml — continuous delivery
 
@@ -143,6 +148,11 @@ smaller than the available result set, `newsApiResultsTruncated` records the
 bounded boundary rather than allowing the omission to look like a clean full
 refresh.
 
+`newsApiConfigured` and `newsApiSkipped` expose configured discovery capacity
+that is unavailable because the optional key is missing, without making a
+healthy RSS-only run fail. A topic with no active RSS source and no enabled
+discovery lane fails closed.
+
 Fresh source validators are committed only after the candidate items have
 reached a durable outcome. If an article insert or outlet resolution fails,
 the source validator is cleared so the next scheduled run replays the source
@@ -200,15 +210,28 @@ briefing untouched. Every downstream topic/stage execution also writes an
 `intelligence_runs` row with counters and bounded errors; a stale `running`
 row identifies an interrupted execution. Provider attempts are additionally
 recorded in `intelligence_attempts`, including retry backoff and terminal
-failure details. Failure to write any audit row is logged but does not take
-down the source or provider stage.
+failure details. The OpenAI analysis and briefing clients retry transient
+timeouts, rate limits, and 5xx responses up to three bounded attempts by
+default. Failure to write any audit row is logged but does not take down the
+source or provider stage.
+
+After emitting the structured cron result, the Worker rethrows configuration
+or fully failed topic/stage errors so the scheduler records the invocation as
+failed instead of acknowledging a no-op. Partial runs remain available for
+the next cycle and are surfaced through the run ledger and pipeline health
+probe.
 
 The `/api/health/pipeline` probe is the operational freshness signal. It reads
 the latest durable run for each active topic and reports `ok` only when ingest
 is fresh within 30 minutes and each downstream stage is fresh within three
-hours. A recent `running` row is reported as running; an old one is reported as
-interrupted. The endpoint returns `503` for any degraded or unavailable stage,
-while `/api/health` remains an unconditional liveness check.
+hours. It also reports the transport/cache state of every configured RSS/Atom
+or News API collection lane (`ok`, `failed`, `stale`, or `missing`) without
+returning raw error text. A recent `running` row is reported as running; an old
+one is reported as interrupted. A topic with no transport-healthy configured
+collection lane also degrades the aggregate result, while one failed source
+remains non-fatal when an alternate is healthy. The endpoint returns `503` for
+any degraded or unavailable stage, while `/api/health` remains an unconditional
+liveness check.
 
 ## Secrets & Configuration
 

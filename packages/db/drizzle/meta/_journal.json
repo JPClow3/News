@@ -57,6 +57,13 @@
       "when": 1788077141980,
       "tag": "0007_conscious_zaladane",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788173582368,
+      "tag": "0008_nosy_nextwave",
+      "breakpoints": true
     }
   ]
 }

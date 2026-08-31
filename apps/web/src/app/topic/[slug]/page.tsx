@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { LiveDataUnavailable } from "@/components/live-data-unavailable";
 import { TopicView } from "@/components/topic-view";
 import { CustomTopicPage } from "@/components/custom-topic-page";
 import { BRAND_NAME } from "@/lib/brand";
@@ -46,6 +47,10 @@ export default async function TopicSlugPage({
       return <CustomTopicPage slug={slug} />;
     }
     notFound();
+  }
+
+  if (live.source === "unconfigured") {
+    return <LiveDataUnavailable topicName={topic.displayName} />;
   }
 
   return (

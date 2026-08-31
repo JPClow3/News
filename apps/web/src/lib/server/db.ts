@@ -213,14 +213,15 @@ export async function getTopicIntelligence(
     .where(eq(schema.briefings.topicId, topicId))
     .orderBy(desc(schema.briefings.briefingDate))
     .limit(7);
-  const latestArticleRows = articleIds.length
+  const independentArticleRows = articleIds.length
     ? await db
-        .select({ fetchedAt: schema.articles.fetchedAt })
+        .select({ id: schema.articles.id, fetchedAt: schema.articles.fetchedAt })
         .from(schema.articles)
         .where(and(inArray(schema.articles.id, articleIds), isNull(schema.articles.dedupeOf)))
         .orderBy(desc(schema.articles.fetchedAt))
-        .limit(1)
     : [];
+  const independentArticleIds = independentArticleRows.map((row) => row.id);
+  const latestArticleRows = independentArticleRows.slice(0, 1);
   const latestArticleFetchedAt = latestArticleRows[0]?.fetchedAt ?? null;
   const latest = briefings[0] ?? null;
   const currentBriefing = latest && isBriefingCurrent(latest.updatedAt, latestArticleFetchedAt)
@@ -280,7 +281,7 @@ export async function getTopicIntelligence(
   }
 
   const analyses: Record<string, Analysis> = {};
-  if (articleIds.length > 0) {
+  if (independentArticleIds.length > 0) {
     const analysisRows = await db
       .select({
         articleId: schema.analyses.articleId,
@@ -294,7 +295,7 @@ export async function getTopicIntelligence(
         promptVersion: schema.analyses.promptVersion,
       })
       .from(schema.analyses)
-      .where(and(inArray(schema.analyses.articleId, articleIds), eq(schema.analyses.status, "ok")))
+      .where(and(inArray(schema.analyses.articleId, independentArticleIds), eq(schema.analyses.status, "ok")))
       .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt));
 
     for (const row of analysisRows) {

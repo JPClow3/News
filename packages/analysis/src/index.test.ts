@@ -54,18 +54,40 @@ describe("analysis contract", () => {
     expect(requestBody?.messages?.[1]?.content).toContain("Publisher evidence");
     expect(requestBody?.messages?.[1]?.content).toContain("SOURCE PROVENANCE (metadata, not proof): OpenAI (first_party)");
     expect(requestBody?.messages?.[1]?.content).toContain("Another outlet: A related report");
+    expect(requestBody?.messages?.[0]?.content).toContain("Feed excerpts may be incomplete");
   });
 
-  it("reports retry and success attempts while honoring Retry-After", async () => {
+  it("labels bounded article input so omitted context is not inferred", async () => {
+    let requestBody: { messages?: Array<{ content?: string }> } | undefined;
+    const provider = createOpenAIAnalysisProvider({
+      apiKey: "sk-test",
+      maxInputCharacters: 8,
+      fetchImpl: async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as typeof requestBody;
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(valid) } }] }), { status: 200 });
+      },
+    });
+
+    await provider({
+      articleId: valid.articleId,
+      articleText: "A long article body with additional omitted context.",
+      modelId: "test-model",
+      promptVersion: "prompt-v1",
+    });
+
+    expect(requestBody?.messages?.[1]?.content).toContain("ARTICLE EVIDENCE (bounded excerpt; may omit context)");
+    expect(requestBody?.messages?.[0]?.content).toContain("bounded or truncated");
+  });
+
+  it("uses the three-attempt default for transient provider failures", async () => {
     const attempts: Array<{ status: string; attempt: number; backoffMs: number; articleId?: string }> = [];
     let calls = 0;
     const provider = createOpenAIAnalysisProvider({
       apiKey: "sk-test",
-      maxAttempts: 2,
       onAttempt: (event) => { attempts.push(event); },
       fetchImpl: async () => {
         calls += 1;
-        if (calls === 1) return new Response("busy", { status: 429, headers: { "retry-after": "0" } });
+        if (calls < 3) return new Response("busy", { status: 429, headers: { "retry-after": "0" } });
         return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(valid) } }] }), { status: 200 });
       },
     });
@@ -78,7 +100,36 @@ describe("analysis contract", () => {
     })).resolves.toMatchObject({ framingScore: 10 });
     expect(attempts).toEqual([
       { status: "retrying", attempt: 1, backoffMs: 0, articleId: valid.articleId, httpStatus: 429, errorMessage: "OpenAI analysis 429: busy", durationMs: expect.any(Number) },
-      { status: "succeeded", attempt: 2, backoffMs: 0, articleId: valid.articleId, httpStatus: 200, durationMs: expect.any(Number) },
+      { status: "retrying", attempt: 2, backoffMs: 0, articleId: valid.articleId, httpStatus: 429, errorMessage: "OpenAI analysis 429: busy", durationMs: expect.any(Number) },
+      { status: "succeeded", attempt: 3, backoffMs: 0, articleId: valid.articleId, httpStatus: 200, durationMs: expect.any(Number) },
     ]);
+  });
+
+  it("retries when a successful provider response body cannot be read", async () => {
+    let calls = 0;
+    const provider = createOpenAIAnalysisProvider({
+      apiKey: "sk-test",
+      maxAttempts: 2,
+      fetchImpl: async () => {
+        calls += 1;
+        if (calls === 1) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(new Error("body failed"));
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(valid) } }] }), { status: 200 });
+      },
+    });
+
+    await expect(provider({
+      articleId: valid.articleId,
+      articleText: "Publisher evidence",
+      modelId: "test-model",
+      promptVersion: "prompt-v1",
+    })).resolves.toMatchObject({ framingScore: 10 });
+    expect(calls).toBe(2);
   });
 });

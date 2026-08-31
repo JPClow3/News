@@ -128,6 +128,26 @@ export function extractArticleText(html: string): string {
   return stripHtml(html);
 }
 
+// A successful HTTP response is not necessarily article evidence. CDN
+// challenges and consent walls frequently return status 200 with enough
+// boilerplate to look like a non-empty document. Keep those pages out of the
+// snapshot/embedding path so a temporary access wall cannot be treated as the
+// full article on every later digestion pass.
+const BLOCKED_PAGE_PATTERNS = [
+  /^just a moment\b/i,
+  /\bchecking your browser before accessing\b/i,
+  /\benable javascript and cookies to continue\b/i,
+  /\bverify you are human\b/i,
+  /\bperforming security verification\b/i,
+  /\battention required!\s*\|\s*cloudflare\b/i,
+  /\bplease enable cookies\b/i,
+];
+
+export function isUsableArticleText(text: string): boolean {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length >= 80 && !BLOCKED_PAGE_PATTERNS.some((pattern) => pattern.test(clean));
+}
+
 export function makeExcerpt(text: string, maxChars = 320): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxChars) return clean;

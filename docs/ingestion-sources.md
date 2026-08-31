@@ -2,10 +2,11 @@
 
 This is the source policy for the first gathering pass. It separates primary
 publisher feeds from discovery signals and from APIs that require an account.
-The URLs below were checked on 2026-08-30; feed availability and provider terms
+The URLs below were checked on 2026-08-31; feed availability and provider terms
 can change, so the ingest run itself remains the final health signal.
 Run `pnpm audit:feeds` from the repository root to repeat the bounded audit;
-it exits non-zero when any configured primary or fallback URL cannot be parsed.
+it uses three bounded attempts by default and exits non-zero when any configured
+primary or fallback URL cannot be parsed.
 The machine-readable output separates transport/parse health (`healthy`) from
 topic-relevant freshness inside the default 72-hour collection window (`fresh`), reports
 per-topic recent-item totals, and lists valid-but-stale endpoints under
@@ -30,6 +31,8 @@ publisher's own story URL and can be fetched without an API key:
 | BBC world/europe | `https://feeds.bbci.co.uk/news/world/rss.xml` and `https://feeds.bbci.co.uk/news/world/europe/rss.xml` |
 | RFE/RL Russia–Ukraine | `https://www.rferl.org/api/zbgvmtl-vomx-tpeq_kmr` with `https://www.rferl.org/api/zviipl-vomx-tpeugmm` as fallback |
 | UN OCHA | `https://www.unocha.org/rss.xml` (wildcard `Accept` plus curl-compatible identifying user-agent) |
+| Council of the EU press releases | `https://www.consilium.europa.eu/en/rss/pressreleases.ashx` (official foreign-policy and Ukraine decisions) |
+| UN News Europe | `https://news.un.org/feed/subscribe/en/news/region/europe/feed/rss.xml` (government/institutional reporting) |
 | Kyiv Independent | `https://kyivindependent.com/news-archive/rss/` |
 | Ukrinform | `https://www.ukrinform.net/rss/block-lastnews` |
 | United24 Media | `https://united24media.com/rss/rubrics/war-in-ukraine.rss` (fallback: `https://united24media.com/rss/rubrics/world.rss`) |
@@ -52,10 +55,13 @@ publisher's own story URL and can be fetched without an API key:
 | OpenAI News | `https://openai.com/news/rss.xml` (first-party product and research announcements) |
 | Google DeepMind Blog | `https://deepmind.google/blog/feed/basic/` (first-party research announcements) |
 | Nature Machine Learning | `https://www.nature.com/subjects/machine-learning.rss` (research feed) |
+| Hugging Face Blog | `https://huggingface.co/blog/feed.xml` (first-party technical AI/ML reporting) |
 | BBC environment/science | `https://feeds.bbci.co.uk/news/science_and_environment/rss.xml` |
 | DW science | `https://rss.dw.com/xml/rss-en-science` |
 | France 24 environment | `https://www.france24.com/en/environment/rss` |
 | Carbon Brief | `https://www.carbonbrief.org/feed/` |
+| Climate Home News | `https://www.climatechangenews.com/feed/` |
+| U.S. Energy Information Administration | `https://www.eia.gov/rss/todayinenergy.xml` (government energy data/reporting) |
 | Yale Environment 360 | `https://e360.yale.edu/feed.xml` |
 | Inside Climate News | `https://insideclimatenews.org/feed/` |
 | Grist | `https://grist.org/feed/` |
@@ -68,7 +74,8 @@ the Washington Post, National Review, ABC News Australia, CBC, SCMP, Axios,
 Bloomberg, Wired, the Financial Times, RFE/RL, The Register, OpenAI, Google
 DeepMind, Nature, Kyiv Independent, Ukrinform, United24, RFI, The Independent,
 Yale Environment 360, Inside Climate News, Grist, Yale Climate Connections, and
-Carbon Brief. First-party company and research feeds are retained as distinct
+Carbon Brief, plus UN News, Hugging Face, Climate Home News, and the U.S. Energy
+Information Administration and the Council of the EU. First-party company and research feeds are retained as distinct
 evidence lanes; they are not treated as neutral independent reporting. Their
 `source_kind` provenance is persisted on the resolved outlet and passed to
 article analysis and briefing prompts, so a product announcement, research

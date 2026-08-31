@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { BriefingEvidence } from "@news/briefing";
-import { independentArticleIds, prioritizeBriefingRows, shouldRefreshAnalysis, shouldRefreshBriefing } from "../intelligence";
+import {
+  independentArticleIds,
+  prioritizeBriefingRows,
+  prioritizeBriefingSourceTextRows,
+  shouldRefreshAnalysis,
+  shouldRefreshBriefing,
+} from "../intelligence";
 
 describe("briefing evidence prioritization", () => {
   it("keeps known syndications out of independent freshness signals", () => {
@@ -54,22 +60,33 @@ describe("briefing evidence prioritization", () => {
       new Map([["copy", event], ["original", event]]),
     )).toEqual([original, independent, syndicated]);
   });
+
+  it("spends the bounded snapshot budget on complete evidence first", () => {
+    const rows = [
+      { id: "feed-first", snapshotKey: null },
+      { id: "snapshot-later", snapshotKey: "snapshot/later" },
+      { id: "snapshot-last", snapshotKey: "snapshot/last" },
+    ];
+
+    expect(prioritizeBriefingSourceTextRows(rows, 2)).toEqual([rows[1], rows[2]]);
+    expect(prioritizeBriefingSourceTextRows(rows, 4)).toEqual([rows[1], rows[2], rows[0]]);
+  });
 });
 
 describe("analysis refresh policy", () => {
   it("revisits old prompt versions and analyses that gained peer context", () => {
     expect(shouldRefreshAnalysis(null, false)).toBe(true);
-    expect(shouldRefreshAnalysis({ status: "failed", promptVersion: "analysis-v2-evidence-first-peer-comparison" }, false)).toBe(true);
+    expect(shouldRefreshAnalysis({ status: "failed", promptVersion: "analysis-v3-content-source-evidence" }, false)).toBe(true);
     expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v1-evidence-first", comparisonProse: null }, false)).toBe(true);
-    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v2-evidence-first-peer-comparison", comparisonProse: null }, true)).toBe(true);
-    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v2-evidence-first-peer-comparison", comparisonProse: "Compared." }, true)).toBe(false);
-    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v2-evidence-first-peer-comparison", comparisonProse: null }, false)).toBe(false);
+    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v3-content-source-evidence", comparisonProse: null }, true)).toBe(true);
+    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v3-content-source-evidence", comparisonProse: "Compared." }, true)).toBe(false);
+    expect(shouldRefreshAnalysis({ status: "ok", promptVersion: "analysis-v3-content-source-evidence", comparisonProse: null }, false)).toBe(false);
   });
 });
 
 describe("briefing refresh policy", () => {
   const updatedAt = new Date("2026-08-30T10:00:00Z");
-  const current = { updatedAt, briefingDate: "2026-08-30", promptVersion: "briefing-v2-evidence-first-source-signals" };
+  const current = { updatedAt, briefingDate: "2026-08-30", promptVersion: "briefing-v5-content-source-evidence" };
 
   it("refreshes after a prompt, article, or analysis update", () => {
     expect(shouldRefreshBriefing(null, null, null)).toBe(true);

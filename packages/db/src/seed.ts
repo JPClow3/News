@@ -100,6 +100,7 @@ export const SEED_OUTLETS: readonly SeedOutlet[] = [
   { name: "ABC News (Australia)", domain: "abc.net.au", baselineLean: -10, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", rssUrl: "https://www.abc.net.au/news/feed/51120/rss.xml", country: "AU" },
   { name: "CBC News", domain: "cbc.ca", baselineLean: -15, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", rssUrl: "https://www.cbc.ca/webfeed/rss/rss-topstories", country: "CA" },
   { name: "South China Morning Post", domain: "scmp.com", baselineLean: 12, baselineSource: "allsides-2026-01", baselineConfidence: 65, rating: "medium", rssUrl: "https://www.scmp.com/rss/91/feed", country: "HK" },
+  { name: "Council of the EU", domain: "consilium.europa.eu", sourceKind: "government", baselineLean: 0, baselineSource: "institutional-official", baselineConfidence: 100, rating: "high", rssUrl: "https://www.consilium.europa.eu/en/rss/pressreleases.ashx", country: "EU" },
 ];
 
 export const SEED_TOPICS = [
@@ -150,6 +151,25 @@ export const SEED_TOPICS = [
           sourceKind: "government",
           accept: "*/*",
           userAgent: "curl/8.0 news-bot/0.1 (+ingest)",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // The Council of the EU publishes direct press-release URLs for
+          // foreign-policy and Ukraine decisions; retain this institutional
+          // lane separately from publisher and wire reporting.
+          url: "https://www.consilium.europa.eu/en/rss/pressreleases.ashx",
+          sourceKind: "government",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // UN News adds institutional reporting from the European regional
+          // desk, complementing publisher and wire coverage of the war.
+          url: "https://news.un.org/feed/subscribe/en/news/region/europe/feed/rss.xml",
+          sourceKind: "government",
+          maxItems: 30,
           fetchTimeoutMs: 20_000,
           fetchMaxAttempts: 3,
         },
@@ -224,8 +244,8 @@ export const SEED_TOPICS = [
         language: "en",
         searchIn: ["title", "description", "content"],
         pageSize: 100,
-        fetchTimeoutMs: 15000,
-        fetchMaxAttempts: 2,
+        fetchTimeoutMs: 20000,
+        fetchMaxAttempts: 3,
       },
       keywords: [
         "ukraine",
@@ -326,6 +346,17 @@ export const SEED_TOPICS = [
           fetchMaxAttempts: 3,
         },
         {
+          // Hugging Face publishes a high-volume first-party technical feed;
+          // its taxonomy is already AI/ML scoped, so preserve specialist
+          // reports that do not use the general topic keyword list.
+          url: "https://huggingface.co/blog/feed.xml",
+          sourceKind: "first_party",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
           url: "https://deepmind.google/blog/feed/basic/",
           sourceKind: "first_party",
           keywordFilter: false,
@@ -349,8 +380,8 @@ export const SEED_TOPICS = [
         language: "en",
         searchIn: ["title", "description", "content"],
         pageSize: 100,
-        fetchTimeoutMs: 15000,
-        fetchMaxAttempts: 2,
+        fetchTimeoutMs: 20000,
+        fetchMaxAttempts: 3,
       },
       keywords: [
         "openai",
@@ -435,6 +466,23 @@ export const SEED_TOPICS = [
           fetchMaxAttempts: 3,
         },
         {
+          // Climate Home News adds policy and negotiation coverage that can be
+          // missed by general science feeds.
+          url: "https://www.climatechangenews.com/feed/",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // EIA provides primary energy-market data and explanatory reporting;
+          // retain only entries matching this topic's transition lexicon.
+          url: "https://www.eia.gov/rss/todayinenergy.xml",
+          sourceKind: "government",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
           url: "https://insideclimatenews.org/feed/",
           sourceKind: "publisher",
           keywordFilter: false,
@@ -464,8 +512,8 @@ export const SEED_TOPICS = [
         language: "en",
         searchIn: ["title", "description", "content"],
         pageSize: 100,
-        fetchTimeoutMs: 15000,
-        fetchMaxAttempts: 2,
+        fetchTimeoutMs: 20000,
+        fetchMaxAttempts: 3,
       },
       keywords: [
         "renewable energy",
@@ -484,6 +532,7 @@ export const SEED_TOPICS = [
         "hydrogen",
         "adaptation",
         "carbon",
+        "uranium",
       ],
       maxAgeHours: 72,
       maxItemsPerFeed: 100,

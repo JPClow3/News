@@ -48,6 +48,46 @@ describe("briefing evidence contract", () => {
       citations,
     )).toThrow("outside the supplied evidence set");
   });
+
+  it("rejects briefing claims supported only by known syndications", () => {
+    const original = "00000000-0000-4000-8000-000000000001";
+    const syndicated = "00000000-0000-4000-8000-000000000002";
+    const citations = [
+      { id: original, url: "https://original.test/report" },
+      { id: syndicated, url: "https://syndicated.test/report" },
+    ];
+    const situation = "The event is developing. [Original report](https://original.test/report)";
+
+    expect(() => validateBriefingDraft(
+      {
+        ...base,
+        situationMd: "The event is developing. [Syndicated report](https://syndicated.test/report)",
+        deltas: [],
+      },
+      [original, syndicated],
+      citations,
+      [original],
+    )).toThrow("independent article");
+    expect(() => validateBriefingDraft(
+      {
+        ...base,
+        situationMd: situation,
+        deltas: [{ rank: 1, direction: "new", statement: "The event changed.", sourceArticleIds: [syndicated] }],
+      },
+      [original, syndicated],
+      citations,
+      [original],
+    )).toThrow("independent supporting article");
+  });
+
+  it("does not allow independent validation without citation metadata", () => {
+    expect(() => validateBriefingDraft(
+      { ...base, deltas: [] },
+      ["00000000-0000-4000-8000-000000000001"],
+      [],
+      ["00000000-0000-4000-8000-000000000001"],
+    )).toThrow("supplied article citations");
+  });
 });
 
 describe("extractive digest fallback", () => {
@@ -130,6 +170,26 @@ describe("extractive digest fallback", () => {
     expect(digest.situationMd).not.toContain("https://b.test/shared");
   });
 
+  it("labels a syndicated row when no original report is available", () => {
+    const digest = buildExtractiveDigest(
+      "Ukraine",
+      [{
+        id: "syndicated",
+        title: "Shared report",
+        outletName: "Outlet B",
+        dedupeOf: "missing-original",
+        excerpt: "Copied report",
+        publishedAt: "2026-08-30T11:00:00.000Z",
+        url: "https://b.test/shared",
+      }],
+      { now: new Date("2026-08-30T12:00:00.000Z") },
+    );
+
+    expect(digest.situationMd).toContain("known syndication");
+    expect(digest.situationMd).toContain("not independent corroboration");
+    expect(digest.situationMd).toContain("[Shared report](https://b.test/shared)");
+  });
+
   it("requests structured JSON from the briefing provider", async () => {
     let requestBody: { response_format?: unknown; messages?: Array<{ content?: string }> } | undefined;
     const provider = createOpenAIBriefingProvider({
@@ -155,6 +215,7 @@ describe("extractive digest fallback", () => {
         publishedAt: "2026-08-30T11:00:00.000Z",
         url: "https://example.test/report",
         articleText: "Full article evidence with details that are not present in the feed excerpt.",
+        articleTextSource: "snapshot",
         analysis: {
           framingScore: 12,
           framingConfidence: 78,
@@ -176,19 +237,22 @@ describe("extractive digest fallback", () => {
     expect(requestBody?.messages?.[1]?.content).toContain("Full article evidence");
     expect(requestBody?.messages?.[1]?.content).toContain("UP: Prior change (evidence: prior-article)");
     expect(requestBody?.messages?.[0]?.content).toContain("exact supplied article URL");
+    expect(requestBody?.messages?.[0]?.content).toContain("non-syndicated supplied article");
+    expect(requestBody?.messages?.[0]?.content).toContain("Separate directly reported facts from attributed claims");
+    expect(requestBody?.messages?.[0]?.content).toContain("Do not infer motives, causality, intent, or outcomes");
+    expect(requestBody?.messages?.[0]?.content).toContain("Publisher feed excerpts may be incomplete");
     expect(requestBody?.messages?.[0]?.content).toContain("re-justify every current delta from current article evidence");
   });
 
-  it("reports retry and success attempts while honoring Retry-After", async () => {
+  it("uses the three-attempt default for transient provider failures", async () => {
     const attempts: Array<{ status: string; attempt: number; backoffMs: number }> = [];
     let calls = 0;
     const provider = createOpenAIBriefingProvider({
       apiKey: "sk-test",
-      maxAttempts: 2,
       onAttempt: (event) => { attempts.push(event); },
       fetchImpl: async () => {
         calls += 1;
-        if (calls === 1) return new Response("busy", { status: 503, headers: { "retry-after": "0" } });
+        if (calls < 3) return new Response("busy", { status: 503, headers: { "retry-after": "0" } });
         return new Response(JSON.stringify({
           choices: [{ message: { content: JSON.stringify({ situationMd: "Recovered.", deltas: [] }) } }],
         }), { status: 200 });
@@ -202,7 +266,37 @@ describe("extractive digest fallback", () => {
     })).resolves.toEqual({ situationMd: "Recovered.", deltas: [] });
     expect(attempts).toEqual([
       { status: "retrying", attempt: 1, backoffMs: 0, httpStatus: 503, errorMessage: "OpenAI briefing 503: busy", durationMs: expect.any(Number) },
-      { status: "succeeded", attempt: 2, backoffMs: 0, httpStatus: 200, durationMs: expect.any(Number) },
+      { status: "retrying", attempt: 2, backoffMs: 0, httpStatus: 503, errorMessage: "OpenAI briefing 503: busy", durationMs: expect.any(Number) },
+      { status: "succeeded", attempt: 3, backoffMs: 0, httpStatus: 200, durationMs: expect.any(Number) },
     ]);
+  });
+
+  it("retries when a successful provider response body cannot be read", async () => {
+    let calls = 0;
+    const provider = createOpenAIBriefingProvider({
+      apiKey: "sk-test",
+      maxAttempts: 2,
+      fetchImpl: async () => {
+        calls += 1;
+        if (calls === 1) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(new Error("body failed"));
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ situationMd: "Recovered.", deltas: [] }) } }],
+        }), { status: 200 });
+      },
+    });
+
+    await expect(provider({
+      topicName: "Research",
+      briefingDate: "2026-08-30",
+      evidence: [],
+    })).resolves.toEqual({ situationMd: "Recovered.", deltas: [] });
+    expect(calls).toBe(2);
   });
 });

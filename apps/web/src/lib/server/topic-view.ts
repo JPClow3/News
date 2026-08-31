@@ -11,6 +11,7 @@ export type TopicViewData = {
 
 export type TopicViewLoadResult =
   | { source: "mock" }
+  | { source: "unconfigured" }
   | { source: "database"; data: TopicViewData | null };
 
 function readTime(wordCount: number | null): string {
@@ -65,7 +66,7 @@ function createLiveTopic(
     provenance: {
       articlesAnalyzed: Object.keys(intelligence.analyses).length,
       outletsScanned: outletCount,
-      model: latestBriefing?.modelId ?? (fallbackHasEvidence ? "Extractive evidence digest v1" : "No briefing model run yet"),
+      model: latestBriefing?.modelId ?? (fallbackHasEvidence ? "Extractive evidence digest v2" : "No briefing model run yet"),
       briefingStatus: latestBriefing ? "generated" : fallbackHasEvidence ? "evidence" : "pending",
       confidenceLabel: latestBriefing
         ? "Confidence not scored"
@@ -137,7 +138,16 @@ export async function loadTopicViewData(
   slug: string,
 ): Promise<TopicViewLoadResult> {
   const { DATABASE_URL } = getRuntimeBindings();
-  if (!DATABASE_URL) return { source: "mock" };
+  if (!DATABASE_URL) {
+    // Fixture data is useful for local development and deterministic browser
+    // tests, but must never masquerade as live reporting in a production
+    // deployment whose durable collection pipeline is not configured.
+    const allowFixtureFallback =
+      process.env.NODE_ENV === "development" ||
+      process.env.NODE_ENV === "test" ||
+      process.env.NEWS_ALLOW_FIXTURE_FALLBACK === "1";
+    return allowFixtureFallback ? { source: "mock" } : { source: "unconfigured" };
+  }
 
   const databaseTopic = await getTopicBySlug(slug, DATABASE_URL);
   if (!databaseTopic) return { source: "database", data: null };

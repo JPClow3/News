@@ -82,6 +82,18 @@ const RDF_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </item>
 </rdf:RDF>`;
 
+const NAMESPACED_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:a10="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Institutional feed</title>
+    <item>
+      <title>Institution publishes a Ukraine statement</title>
+      <link>https://example.com/ukraine/statement</link>
+      <a10:updated>2026-08-29T12:00:00Z</a10:updated>
+    </item>
+  </channel>
+</rss>`;
+
 describe("parseRssFeed", () => {
   it("parses RSS 2.0 items with author, date, and excerpt", () => {
     const items = parseRssFeed(RSS_XML);
@@ -141,6 +153,11 @@ describe("parseRssFeed", () => {
       title: "Public service reports a new climate measure",
       url: "https://example.com/climate/measure",
     });
+    expect(item?.publishedAt.toISOString()).toBe("2026-08-29T12:00:00.000Z");
+  });
+
+  it("parses namespace-prefixed publication dates in RSS items", () => {
+    const [item] = parseRssFeed(NAMESPACED_RSS_XML);
     expect(item?.publishedAt.toISOString()).toBe("2026-08-29T12:00:00.000Z");
   });
 

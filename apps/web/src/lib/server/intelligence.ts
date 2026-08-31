@@ -17,7 +17,7 @@ import {
 } from "@news/briefing";
 import { createDb } from "@news/db";
 import * as schema from "@news/db/schema";
-import { extractArticleText } from "@news/ingestion/html";
+import { extractArticleText, isUsableArticleText } from "@news/ingestion/html";
 import { createR2SnapshotStore, type SnapshotStore } from "@news/ingestion/snapshot";
 
 export type IntelligenceStage = "cluster" | "analyze" | "brief" | "all";
@@ -41,8 +41,8 @@ export type IntelligenceResult = {
   durationMs: number;
 };
 
-const ANALYSIS_PROMPT_VERSION = "analysis-v2-evidence-first-peer-comparison";
-const BRIEFING_PROMPT_VERSION = "briefing-v2-evidence-first-source-signals";
+const ANALYSIS_PROMPT_VERSION = "analysis-v3-content-source-evidence";
+const BRIEFING_PROMPT_VERSION = "briefing-v5-content-source-evidence";
 const LOOKBACK_HOURS = 48;
 const CLUSTER_SIMILARITY_THRESHOLD = 0.82;
 const BRIEFING_SOURCE_TEXT_LIMIT = 3_000;
@@ -173,6 +173,22 @@ export function prioritizeBriefingRows<T extends { id: string; outletId: string;
   // Finally retain all remaining recent evidence in source order.
   for (const row of rows) add(row);
   return selected;
+}
+
+/**
+ * Spend the bounded R2 read budget on complete article evidence first. The
+ * input is already ordered for development and outlet diversity, so this
+ * stable partition preserves that ordering within each evidence tier.
+ */
+export function prioritizeBriefingSourceTextRows<T extends { snapshotKey?: string | null }>(
+  rows: T[],
+  limit: number,
+): T[] {
+  const boundedLimit = Math.max(0, Math.floor(limit));
+  return [
+    ...rows.filter((row) => Boolean(row.snapshotKey)),
+    ...rows.filter((row) => !row.snapshotKey),
+  ].slice(0, boundedLimit);
 }
 
 /** Return only original reports for freshness and corroboration signals. */
@@ -349,23 +365,31 @@ async function recordProviderAttempt(
   }
 }
 
-async function readArticleText(
+type ArticleTextEvidence = {
+  text: string;
+  source: "snapshot" | "feed_excerpt";
+};
+
+async function readArticleEvidence(
   article: { snapshotKey: string | null; excerpt: string | null; title: string },
   snapshots: SnapshotStore | null,
-): Promise<string> {
+): Promise<ArticleTextEvidence> {
   if (snapshots && article.snapshotKey) {
     try {
       const bytes = await snapshots.get(article.snapshotKey);
       if (bytes) {
         const text = extractArticleText(new TextDecoder().decode(bytes));
-        if (text.length >= 80) return text;
+        if (isUsableArticleText(text)) return { text, source: "snapshot" };
       }
     } catch {
       // A stale/missing snapshot should not prevent analysis of the retained
       // feed excerpt. The failure is reflected by the shorter evidence input.
     }
   }
-  return [article.title, article.excerpt ?? ""].filter(Boolean).join("\n\n").trim();
+  return {
+    text: [article.title, article.excerpt ?? ""].filter(Boolean).join("\n\n").trim(),
+    source: "feed_excerpt",
+  };
 }
 
 async function activeTopics(db: ReturnType<typeof createDb>, topicSlug?: string) {
@@ -404,7 +428,10 @@ async function clusterTopic(
     .innerJoin(schema.articleEmbeddings, eq(schema.articleEmbeddings.articleId, schema.articles.id))
     .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
     .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
-    .orderBy(desc(schema.articles.publishedAt))
+    // Preserve room for independently reported developments when a high
+    // volume source has produced many known syndicated copies. Secondary
+    // rows remain eligible after the independent window is covered.
+    .orderBy(desc(isNull(schema.articles.dedupeOf)), desc(schema.articles.publishedAt))
     .limit(400);
 
   const articleIds = articleRows.map((article) => article.id);
@@ -613,7 +640,14 @@ async function analyzeTopic(
     })
     .from(schema.articles)
     .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
-    .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
+    // Known syndications remain available as labeled briefing evidence, but
+    // analyzing them independently would spend provider budget twice on the
+    // same reporting and could distort the source-framing comparison.
+    .where(and(
+      eq(schema.articles.topicId, topic.id),
+      gte(schema.articles.publishedAt, since),
+      isNull(schema.articles.dedupeOf),
+    ))
     .orderBy(desc(schema.articles.publishedAt))
     .limit(120);
   const articleIds = articles.map((article) => article.id);
@@ -714,18 +748,18 @@ async function analyzeTopic(
 
     const version = (latest[0]?.version ?? 0) + 1;
     try {
-      const articleText = await readArticleText(article, snapshots);
-      if (articleText.length < 40) {
+      const articleEvidence = await readArticleEvidence(article, snapshots);
+      if (articleEvidence.text.length < 40) {
         return { processed: 1, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
       }
       const analysis = await analyzeArticle(
         {
           articleId: article.id,
-          articleText,
+          articleText: articleEvidence.text,
           version,
           modelId,
           promptVersion: ANALYSIS_PROMPT_VERSION,
-          sourceContext: `${article.outletName} (${article.sourceKind})${article.dedupeOf ? `; known syndication of article ${article.dedupeOf}; treat this as secondary evidence, not independent corroboration` : ""}`,
+          sourceContext: `${article.outletName} (${article.sourceKind}); content evidence: ${articleEvidence.source === "snapshot" ? "full article snapshot" : "publisher feed excerpt only; context may be incomplete"}${article.dedupeOf ? `; known syndication of article ${article.dedupeOf}; treat this as secondary evidence, not independent corroboration` : ""}`,
           comparisonContext: comparisonContextByArticle.get(article.id) ?? null,
         },
         provider,
@@ -817,7 +851,10 @@ async function briefTopic(
     .from(schema.articles)
     .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
     .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
-    .orderBy(desc(schema.articles.publishedAt))
+    // The briefing validator requires independent support for every current
+    // paragraph and delta. Order originals first so syndicated volume cannot
+    // consume the bounded evidence window before distinct reports arrive.
+    .orderBy(desc(isNull(schema.articles.dedupeOf)), desc(schema.articles.publishedAt))
     .limit(60);
   if (rows.length === 0) {
     return {
@@ -848,6 +885,19 @@ async function briefTopic(
   const previous = latestBriefing[0];
   const independentRows = rows.filter((row) => !row.dedupeOf);
   const independentIds = independentArticleIds(rows);
+  if (independentRows.length === 0) {
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
   const latestAnalysisUpdate = independentIds.length === 0
     ? []
     : await db
@@ -935,7 +985,7 @@ async function briefTopic(
       createdAt: schema.analyses.createdAt,
     })
     .from(schema.analyses)
-    .where(and(inArray(schema.analyses.articleId, rows.map((row) => row.id)), eq(schema.analyses.status, "ok")))
+    .where(and(inArray(schema.analyses.articleId, independentIds), eq(schema.analyses.status, "ok")))
     .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt));
   const latestAnalysisByArticle = new Map<string, (typeof analysisRows)[number]>();
   for (const analysis of analysisRows) {
@@ -990,14 +1040,17 @@ async function briefTopic(
     }
   }
   const orderedRows = prioritizeBriefingRows(rows, eventByArticle);
-  const sourceTextByArticle = new Map<string, string>();
-  const sourceTextRows = orderedRows.slice(0, MAX_BRIEFING_SOURCE_TEXTS);
+  const sourceTextByArticle = new Map<string, ArticleTextEvidence>();
+  const sourceTextRows = prioritizeBriefingSourceTextRows(orderedRows, MAX_BRIEFING_SOURCE_TEXTS);
   const sourceTextResults = snapshots
-    ? await Promise.all(sourceTextRows.map(async (row) => [row.id, await readArticleText(row, snapshots)] as const))
+    ? await Promise.all(sourceTextRows.map(async (row) => [row.id, await readArticleEvidence(row, snapshots)] as const))
     : [];
-  for (const [articleId, articleText] of sourceTextResults) {
-    if (articleText.length >= 40) {
-      sourceTextByArticle.set(articleId, articleText.slice(0, BRIEFING_SOURCE_TEXT_LIMIT));
+  for (const [articleId, articleEvidence] of sourceTextResults) {
+    if (articleEvidence.text.length >= 40) {
+      sourceTextByArticle.set(articleId, {
+        text: articleEvidence.text.slice(0, BRIEFING_SOURCE_TEXT_LIMIT),
+        source: articleEvidence.source,
+      });
     }
   }
   const provider = createOpenAIBriefingProvider({
@@ -1019,7 +1072,8 @@ async function briefTopic(
       excerpt: row.excerpt,
       publishedAt: row.publishedAt.toISOString(),
       url: row.url,
-      articleText: sourceTextByArticle.get(row.id) ?? null,
+      articleText: sourceTextByArticle.get(row.id)?.text ?? null,
+      articleTextSource: sourceTextByArticle.get(row.id)?.source ?? null,
       analysis: analysis?.framingScore !== null && analysis?.framingScore !== undefined
         && analysis.framingConfidence !== null && analysis.framingConfidence !== undefined
         && analysis.framingProse
@@ -1075,6 +1129,7 @@ async function briefTopic(
       },
       evidence.map((article) => article.id),
       evidence.map((article) => ({ id: article.id, url: article.url })),
+      independentIds,
     );
 
     const updateBriefing = (briefingId: string) => db

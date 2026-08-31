@@ -16,7 +16,15 @@ vi.mock("../runtime-env", () => ({
 import { loadTopicViewData } from "../topic-view";
 
 describe("topic view data loader", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalFixtureFallback = process.env.NEWS_ALLOW_FIXTURE_FALLBACK;
+  const mutableEnv = process.env as Record<string, string | undefined>;
+
   afterEach(() => {
+    if (originalNodeEnv) mutableEnv.NODE_ENV = originalNodeEnv;
+    else delete mutableEnv.NODE_ENV;
+    if (originalFixtureFallback) mutableEnv.NEWS_ALLOW_FIXTURE_FALLBACK = originalFixtureFallback;
+    else delete mutableEnv.NEWS_ALLOW_FIXTURE_FALLBACK;
     delete runtime.DATABASE_URL;
     getTopicBySlug.mockReset();
     getTopicIntelligence.mockReset();
@@ -24,8 +32,19 @@ describe("topic view data loader", () => {
   });
 
   it("keeps the fixture fallback when no database is configured", async () => {
+    mutableEnv.NODE_ENV = "test";
     await expect(loadTopicViewData("russia-ukraine-war")).resolves.toEqual({
       source: "mock",
+    });
+    expect(getTopicBySlug).not.toHaveBeenCalled();
+  });
+
+  it("fails closed instead of showing fixture news in production", async () => {
+    mutableEnv.NODE_ENV = "production";
+    delete mutableEnv.NEWS_ALLOW_FIXTURE_FALLBACK;
+
+    await expect(loadTopicViewData("russia-ukraine-war")).resolves.toEqual({
+      source: "unconfigured",
     });
     expect(getTopicBySlug).not.toHaveBeenCalled();
   });

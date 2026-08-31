@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { canonicalizeUrl, isLikelySyndication, DEFAULT_TITLE_SIMILARITY } from "./dedupe";
 import { isEligibleFeedItem } from "./feed-filter";
-import { countWords, extractArticleText, makeExcerpt, stripHtml } from "./html";
+import { countWords, extractArticleText, isUsableArticleText, makeExcerpt, stripHtml } from "./html";
 import { parseRssFeed, type RssItem } from "./rss";
 import { snapshotKey, type SnapshotStore } from "./snapshot";
 import type { Embedder } from "./embeddings";
@@ -115,6 +115,8 @@ export type ArticleRecord = {
   topicId: string;
   outletId: string;
   canonicalUrl: string;
+  /** Original publisher/API URL used for article enrichment retries. */
+  sourceUrl?: string | null;
   title: string;
   author: string | null;
   publishedAt: Date;
@@ -146,6 +148,8 @@ export type RecentArticleRecord = {
   id: string;
   title: string;
   canonicalUrl: string;
+  /** Original publisher/API URL when it differs from the canonical identity. */
+  sourceUrl?: string | null;
   /** Used to keep one failing publisher from monopolizing the repair queue. */
   outletId?: string;
   /** Optional metadata used to repair partially persisted articles. */
@@ -176,6 +180,8 @@ export type IngestDatabase = {
     row: Omit<ArticleRecord, "id" | "snapshotKey" | "wordCount">,
   ): Promise<{ id: string; inserted: boolean } | null>;
   setArticleSnapshotKey(articleId: string, snapshotKey: string): Promise<void>;
+  /** Backfill the original publisher/API URL on legacy rows when rediscovered. */
+  setArticleSourceUrl?(articleId: string, sourceUrl: string): Promise<void>;
   /** Update content fields when a later scrape repairs an incomplete row. */
   updateArticleContent?(articleId: string, content: { excerpt: string | null; wordCount: number | null }): Promise<void>;
   upsertEmbedding(articleId: string, embedding: number[], model: string): Promise<void>;
@@ -205,6 +211,8 @@ export type IngestResult = {
   topicSlug: string;
   status: "ok" | "partial" | "failed";
   errors: string[];
+  /** Parsed source items retained after topic, freshness, and source-cap filtering. */
+  selected: number;
   fetched: number;
   inserted: number;
   deduped: number;
@@ -215,6 +223,10 @@ export type IngestResult = {
   backfillAttempts: number;
   backfilled: number;
   backfillFailures: number;
+  /** Number of discovery API lanes configured by the topic query. */
+  newsApiConfigured: number;
+  /** Configured discovery lanes skipped because the optional key is absent. */
+  newsApiSkipped: number;
   newsApiFetched: number;
   newsApiNotModified: number;
   newsApiFailures: number;
@@ -237,9 +249,16 @@ export type IngestResult = {
 
 /* ── Default fetcher ────────────────────────────────────────────── */
 
-const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
-const DEFAULT_MAX_ATTEMPTS = 2;
-const DEFAULT_WRITE_ATTEMPTS = 2;
+// Keep ordinary feeds within the same response budget used by the scheduled
+// source audit; per-source overrides can still be shorter for slow discovery.
+const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+// Match the scheduled source audit: one transient edge failure should not
+// discard a source cycle, while the bound still keeps cron work predictable.
+const DEFAULT_MAX_ATTEMPTS = 3;
+// Keep durable writes consistent with the transport and provider retry
+// policies. Article inserts are conflict-safe, so retrying a lost response is
+// safe and avoids needlessly waiting for the next cron cycle.
+const DEFAULT_WRITE_ATTEMPTS = 3;
 const MAX_BACKFILL_ARTICLES = 40;
 const MAX_FRESH_ARTICLE_ENRICHMENTS = 40;
 const EMBEDDING_BATCH_SIZE = 32;
@@ -344,7 +363,7 @@ async function backfillArticle(
   topicId: string,
   deps: IngestDeps,
 ): Promise<ArticleBackfillResult> {
-  const needsSnapshot = article.snapshotKey === null || article.snapshotKey === undefined;
+  let needsSnapshot = article.snapshotKey === null || article.snapshotKey === undefined;
   const needsEmbedding = !deps.skipEmbeddings && article.hasEmbedding === false;
   let cleanText = "";
   let snapshotBytes: Uint8Array | null = null;
@@ -355,12 +374,25 @@ async function backfillArticle(
   let embeddingFailures = 0;
   let embedded = 0;
   let contentUpdateFailed = false;
+  const fetchUrl = typeof article.sourceUrl === "string" && /^https?:\/\//i.test(article.sourceUrl.trim())
+    ? article.sourceUrl.trim()
+    : article.canonicalUrl;
 
   if (article.snapshotKey) {
     try {
       const stored = await deps.snapshotStore.get(article.snapshotKey);
-      if (stored) cleanText = extractArticleText(new TextDecoder().decode(stored));
+      if (stored) {
+        const storedText = extractArticleText(new TextDecoder().decode(stored));
+        if (isUsableArticleText(storedText)) cleanText = storedText;
+        else needsSnapshot = true;
+      } else {
+        needsSnapshot = true;
+      }
     } catch (error) {
+      // A snapshot read failure leaves the existing key unverified. Mark it
+      // incomplete so a later cycle retries the source and can repair the
+      // durable evidence instead of treating the row as fully enriched.
+      needsSnapshot = true;
       errors.push(`Snapshot read failed: ${article.canonicalUrl}`);
       console.error(`[ingest] snapshot read failed: ${article.canonicalUrl}`, error);
     }
@@ -368,9 +400,15 @@ async function backfillArticle(
 
   if (!cleanText && (needsSnapshot || needsEmbedding)) {
     try {
-      const html = await deps.fetcher.fetchHtml(article.canonicalUrl);
-      snapshotBytes = new TextEncoder().encode(html);
-      cleanText = extractArticleText(html);
+      const html = await deps.fetcher.fetchHtml(fetchUrl);
+      const extracted = extractArticleText(html);
+      if (isUsableArticleText(extracted)) {
+        snapshotBytes = new TextEncoder().encode(html);
+        cleanText = extracted;
+      } else {
+        articleFetchFailures += 1;
+        errors.push(`Article backfill content was unusable: ${article.canonicalUrl}`);
+      }
     } catch (error) {
       articleFetchFailures += 1;
       errors.push(`Article backfill fetch failed: ${article.canonicalUrl}`);
@@ -448,6 +486,8 @@ type PendingEmbedding = {
 type PendingArticleEnrichment = {
   articleId: string;
   topicId: string;
+  /** Preserve the publisher/API URL for the first fetch; canonical URLs are for identity. */
+  fetchUrl: string;
   canonicalUrl: string;
   title: string;
   publishedAt: Date;
@@ -476,9 +516,15 @@ async function enrichInsertedArticle(
   const errors: string[] = [];
 
   try {
-    const html = await deps.fetcher.fetchHtml(article.canonicalUrl);
-    snapshotBytes = new TextEncoder().encode(html);
-    cleanText = extractArticleText(html);
+    const html = await deps.fetcher.fetchHtml(article.fetchUrl);
+    const extracted = extractArticleText(html);
+    if (isUsableArticleText(extracted)) {
+      snapshotBytes = new TextEncoder().encode(html);
+      cleanText = extracted;
+    } else {
+      articleFetchFailures += 1;
+      errors.push(`Article content was unusable: ${article.canonicalUrl}`);
+    }
   } catch (error) {
     articleFetchFailures += 1;
     errors.push(`Article fetch failed: ${article.canonicalUrl}`);
@@ -620,12 +666,13 @@ async function flushEmbeddings(
   return { embedded, failures, errors };
 }
 
-async function requestWithRetry(
+async function requestWithRetry<T = Response>(
   impl: HttpFetch,
   url: string,
   init: RequestInit,
   options: Required<DefaultFetcherOptions>,
-): Promise<Response> {
+  consume: (response: Response) => Promise<T> = async (response) => response as T,
+): Promise<T> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
@@ -640,11 +687,22 @@ async function requestWithRetry(
       clearTimeout(timeout);
       await wait(retryDelayMs(attempt));
       continue;
-    } finally {
-      clearTimeout(timeout);
     }
 
-    if (response.ok || response.status === 304) return response;
+    if (response.ok || response.status === 304) {
+      try {
+        const result = await consume(response);
+        clearTimeout(timeout);
+        return result;
+      } catch (error) {
+        lastError = error;
+        clearTimeout(timeout);
+        if (attempt >= options.maxAttempts) throw error;
+        await wait(retryDelayMs(attempt, response));
+        continue;
+      }
+    }
+    clearTimeout(timeout);
     const error = new Error(`fetch ${response.status} ${url}`);
     if (!isRetryableStatus(response.status) || attempt >= options.maxAttempts) throw error;
     lastError = error;
@@ -672,29 +730,17 @@ export function createDefaultFetcher(
 
   return {
     async fetchText(url) {
-      const res = await requestWithRetry(
-        impl,
-        url,
-        {
-          headers: {
-            accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1",
-            "user-agent": "news-bot/0.1 (+ingest)",
-          },
+      return requestWithRetry(impl, url, {
+        headers: {
+          accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1",
+          "user-agent": "news-bot/0.1 (+ingest)",
         },
-        requestOptions,
-      );
-      return res.text();
+      }, requestOptions, (response) => response.text());
     },
     async fetchHtml(url) {
-      const res = await requestWithRetry(
-        impl,
-        url,
-        {
-          headers: { "user-agent": "news-bot/0.1 (+ingest)", accept: "text/html, application/xhtml+xml" },
-        },
-        requestOptions,
-      );
-      return res.text();
+      return requestWithRetry(impl, url, {
+        headers: { "user-agent": "news-bot/0.1 (+ingest)", accept: "text/html, application/xhtml+xml" },
+      }, requestOptions, (response) => response.text());
     },
     async fetchFeed(url, validators = {}, feedOptions = {}) {
       const headers: Record<string, string> = {
@@ -704,7 +750,7 @@ export function createDefaultFetcher(
       if (validators.etag) headers["if-none-match"] = validators.etag;
       if (validators.lastModified) headers["if-modified-since"] = validators.lastModified;
 
-      const response = await requestWithRetry(
+      return requestWithRetry(
         impl,
         url,
         { headers },
@@ -712,16 +758,15 @@ export function createDefaultFetcher(
           timeoutMs: feedOptions.timeoutMs ?? requestOptions.timeoutMs,
           maxAttempts: feedOptions.maxAttempts ?? requestOptions.maxAttempts,
         },
+        async (response) => ({
+          status: response.status,
+          body: response.status === 304 ? null : await response.text(),
+          ...responseValidators(response),
+        }),
       );
-      const responseMeta = responseValidators(response);
-      return {
-        status: response.status,
-        body: response.status === 304 ? null : await response.text(),
-        ...responseMeta,
-      };
     },
     async fetchJson(url, headers = {}, fetchOptions = {}) {
-      const response = await requestWithRetry(
+      return requestWithRetry(
         impl,
         url,
         {
@@ -735,8 +780,8 @@ export function createDefaultFetcher(
           timeoutMs: fetchOptions.timeoutMs ?? requestOptions.timeoutMs,
           maxAttempts: fetchOptions.maxAttempts ?? requestOptions.maxAttempts,
         },
+        (response) => response.json(),
       );
-      return response.json();
     },
   };
 }
@@ -779,6 +824,7 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
           id: schema.articles.id,
           title: schema.articles.title,
           canonicalUrl: schema.articles.canonicalUrl,
+          sourceUrl: schema.articles.sourceUrl,
           outletId: schema.articles.outletId,
           publishedAt: schema.articles.publishedAt,
           snapshotKey: schema.articles.snapshotKey,
@@ -828,13 +874,28 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
         .values(row as typeof schema.articles.$inferInsert)
         .onConflictDoNothing({ target: [schema.articles.topicId, schema.articles.canonicalUrl] })
         .returning({ id: schema.articles.id });
-      return inserted[0] ? { id: inserted[0].id, inserted: true } : null;
+      if (inserted[0]) return { id: inserted[0].id, inserted: true };
+      const existing = await db
+        .select({ id: schema.articles.id })
+        .from(schema.articles)
+        .where(and(
+          eq(schema.articles.topicId, row.topicId),
+          eq(schema.articles.canonicalUrl, row.canonicalUrl),
+        ))
+        .limit(1);
+      return existing[0] ? { id: existing[0].id, inserted: false } : null;
     },
     async setArticleSnapshotKey(articleId, key) {
       await db
         .update(schema.articles)
         .set({ snapshotKey: key, fetchedAt: new Date() })
         .where(eq(schema.articles.id, articleId));
+    },
+    async setArticleSourceUrl(articleId, sourceUrl) {
+      await db
+        .update(schema.articles)
+        .set({ sourceUrl })
+        .where(and(eq(schema.articles.id, articleId), isNull(schema.articles.sourceUrl)));
     },
     async updateArticleContent(articleId, content) {
       await db
@@ -932,6 +993,19 @@ function outletNameFromDomain(domain: string): string {
     "insideclimatenews.org": "Inside Climate News",
     "grist.org": "Grist",
     "yaleclimateconnections.org": "Yale Climate Connections",
+    "theverge.com": "The Verge",
+    "techcrunch.com": "TechCrunch",
+    "arstechnica.com": "Ars Technica",
+    "wired.com": "WIRED",
+    "theregister.com": "The Register",
+    "technologyreview.com": "MIT Technology Review",
+    "bellingcat.com": "Bellingcat",
+    "carbonbrief.org": "Carbon Brief",
+    "news.un.org": "UN News",
+    "huggingface.co": "Hugging Face",
+    "climatechangenews.com": "Climate Home News",
+    "eia.gov": "U.S. Energy Information Administration",
+    "consilium.europa.eu": "Council of the EU",
   };
   if (knownNames[domain]) return knownNames[domain];
   return domain
@@ -945,6 +1019,7 @@ async function resolveOutlet(
   deps: IngestDeps,
   url: string,
   sourceKind: SourceKind = "publisher",
+  preferredName?: string | null,
 ): Promise<{ outlet: OutletRecord; wasUnknown: boolean } | null> {
   const domain = domainOf(url);
   if (!domain) return null;
@@ -953,11 +1028,11 @@ async function resolveOutlet(
   if (known) return { outlet: known, wasUnknown: false };
   if (!deps.db.createOutlet) return null;
 
-  const created = await deps.db.createOutlet({
+  const created = await operationWithRetry(() => deps.db.createOutlet!({
     domain,
-    name: outletNameFromDomain(domain),
+    name: preferredName?.replace(/\s+/g, " ").trim().slice(0, 160) || outletNameFromDomain(domain),
     sourceKind,
-  });
+  }));
   return created ? { outlet: created, wasUnknown: true } : null;
 }
 
@@ -967,10 +1042,25 @@ async function updateFeedCache(
 ): Promise<void> {
   if (!deps.db.upsertFeedCache) return;
   try {
-    await deps.db.upsertFeedCache(row);
+    await operationWithRetry(() => deps.db.upsertFeedCache!(row));
   } catch (err) {
     // Cache persistence must never make a usable feed disappear from this run.
     console.error(`[ingest] feed cache update failed: ${row.feedUrl}`, err);
+  }
+}
+
+async function rememberArticleSourceUrl(
+  deps: IngestDeps,
+  articleId: string,
+  sourceUrl: string,
+): Promise<void> {
+  if (!deps.db.setArticleSourceUrl || !/^https?:\/\//i.test(sourceUrl)) return;
+  try {
+    await operationWithRetry(() => deps.db.setArticleSourceUrl!(articleId, sourceUrl));
+  } catch (error) {
+    // The article is already durable; a failed provenance backfill should not
+    // turn a successful duplicate observation into an item failure.
+    console.error(`[ingest] source URL backfill failed: ${sourceUrl}`, error);
   }
 }
 
@@ -979,6 +1069,7 @@ function emptyResult(topicSlug: string, durationMs = 0): IngestResult {
     topicSlug,
     status: "failed",
     errors: ["Topic ingestion failed before counters were recorded."],
+    selected: 0,
     fetched: 0,
     inserted: 0,
     deduped: 0,
@@ -989,6 +1080,8 @@ function emptyResult(topicSlug: string, durationMs = 0): IngestResult {
     backfillAttempts: 0,
     backfilled: 0,
     backfillFailures: 0,
+    newsApiConfigured: 0,
+    newsApiSkipped: 0,
     newsApiFetched: 0,
     newsApiNotModified: 0,
     newsApiFailures: 0,
@@ -1083,7 +1176,7 @@ function normalizeRssSources(query: TopicQuery): RssSource[] {
   }));
 }
 
-function normalizeNewsApiSources(query: TopicQuery): NewsApiSource[] {
+export function normalizeNewsApiSources(query: TopicQuery): NewsApiSource[] {
   const raw = Array.isArray(query.newsApi)
     ? query.newsApi
     : query.newsApi
@@ -1091,22 +1184,33 @@ function normalizeNewsApiSources(query: TopicQuery): NewsApiSource[] {
       : [];
   return raw
     .filter((source): source is NewsApiSource => Boolean(source) && typeof source.query === "string")
-    .map((source) => ({
-      query: source.query.trim().slice(0, 500),
-      language: source.language?.trim().slice(0, 2),
-      domains: Array.isArray(source.domains)
-        ? source.domains.filter((domain): domain is string => typeof domain === "string").slice(0, 20)
-        : undefined,
-      searchIn: Array.isArray(source.searchIn)
-        ? source.searchIn.filter((field): field is "title" | "description" | "content" =>
-          field === "title" || field === "description" || field === "content")
-        : undefined,
-      pageSize: source.pageSize,
-      maxPages: source.maxPages,
-      refreshIntervalMinutes: source.refreshIntervalMinutes,
-      fetchTimeoutMs: source.fetchTimeoutMs,
-      fetchMaxAttempts: source.fetchMaxAttempts,
-    }))
+    .map((source) => {
+      const domains = Array.isArray(source.domains)
+        ? [...new Set(
+          source.domains
+            .filter((domain): domain is string => typeof domain === "string")
+            .map((domain) => domain.trim().toLowerCase())
+            .filter(Boolean),
+        )].sort().slice(0, 20)
+        : undefined;
+      const searchIn = Array.isArray(source.searchIn)
+        ? [...new Set(
+          source.searchIn.filter((field): field is "title" | "description" | "content" =>
+            field === "title" || field === "description" || field === "content"),
+        )].sort()
+        : undefined;
+      return {
+        query: source.query.trim().slice(0, 500),
+        language: source.language?.trim().toLowerCase().slice(0, 2),
+        domains,
+        searchIn,
+        pageSize: source.pageSize,
+        maxPages: source.maxPages,
+        refreshIntervalMinutes: source.refreshIntervalMinutes,
+        fetchTimeoutMs: source.fetchTimeoutMs,
+        fetchMaxAttempts: source.fetchMaxAttempts,
+      };
+    })
     .filter((source) => source.query.length > 0);
 }
 
@@ -1249,7 +1353,10 @@ async function loadSingleFeed(
         .map(({ index }) => index),
     );
     const items = parsedItems.filter((_, index) => retainedIndexes.has(index));
-    if (items.length === 0 && source.fallbackUrls?.length) {
+    // A successful HTTP/XML response with no dated items cannot contribute
+    // evidence. Treat it as a source failure so health probes agree with the
+    // audit command and a broken/empty feed cannot masquerade as healthy.
+    if (items.length === 0) {
       throw new Error("Feed contained no parseable dated items");
     }
     return {
@@ -1411,11 +1518,16 @@ function parseNewsApiPage(payload: unknown): ParsedNewsApiPage {
     const description = [article.description, article.content]
       .find((value): value is string => typeof value === "string" && value.trim().length > 0)
       ?.trim() ?? null;
+    const source = article.source;
+    const sourceName = source && typeof source === "object" && typeof (source as Record<string, unknown>).name === "string"
+      ? ((source as Record<string, unknown>).name as string).trim() || null
+      : null;
     return [{
       guid: url,
       url,
       title,
       author: typeof article.author === "string" ? article.author.trim() || null : null,
+      sourceName,
       publishedAt,
       excerpt: description,
       categories: [],
@@ -1435,13 +1547,17 @@ type NewsApiLoadResult =
 
 const DEFAULT_NEWS_API_REFRESH_INTERVAL_MINUTES = 30;
 
-function newsApiCacheKey(source: NewsApiSource, query: TopicQuery): string {
+export function newsApiCacheKey(source: NewsApiSource, query: TopicQuery): string {
+  const stableList = (
+    values: string[] | undefined,
+    normalize: (value: string) => string = (value) => value,
+  ) => [...new Set((values ?? []).map(normalize))].sort().join(",");
   return [
     "newsapi",
-    source.query,
-    source.language ?? "",
-    source.domains?.join(",") ?? "",
-    source.searchIn?.join(",") ?? "",
+    source.query.trim(),
+    source.language?.trim().toLowerCase() ?? "",
+    stableList(source.domains, (value) => value.trim().toLowerCase()),
+    stableList(source.searchIn),
     source.pageSize ?? "",
     source.maxPages ?? "",
     query.maxAgeHours ?? 7 * 24,
@@ -1504,6 +1620,9 @@ async function loadNewsApi(
       return parseNewsApiPage(payload);
     };
     const firstPage = await requestPage(1);
+    if (firstPage.items.length === 0 && (firstPage.totalResults ?? 0) > 0) {
+      throw new Error("News API returned results but no usable articles");
+    }
     const items = [...firstPage.items];
     let pagesFetched = 1;
     const availablePages = firstPage.totalResults === null
@@ -1585,6 +1704,7 @@ export async function runIngestForTopic(
   const feeds = normalizeRssSources(query);
   const threshold = deps.titleSimilarityThreshold ?? DEFAULT_TITLE_SIMILARITY;
 
+  let selected = 0;
   let fetched = 0;
   let inserted = 0;
   let deduped = 0;
@@ -1648,7 +1768,11 @@ export async function runIngestForTopic(
     (source) => loadFeed(source, deps, now, query),
   );
 
-  const newsApiSources = deps.newsApiKey?.trim() ? normalizeNewsApiSources(query) : [];
+  const configuredNewsApiSources = normalizeNewsApiSources(query);
+  const hasNewsApiKey = Boolean(deps.newsApiKey?.trim());
+  const newsApiSources = hasNewsApiKey ? configuredNewsApiSources : [];
+  const newsApiConfigured = configuredNewsApiSources.length;
+  const newsApiSkipped = hasNewsApiKey ? 0 : newsApiConfigured;
   const newsApiLoads = await mapWithConcurrency(
     newsApiSources,
     Math.min(2, deps.feedConcurrency ?? 4),
@@ -1668,9 +1792,11 @@ export async function runIngestForTopic(
       continue;
     }
 
+    const selectedItems = selectFeedItems(loaded.items, loaded.filterSource, query, now);
+    selected += selectedItems.length;
     itemBatches.push({
       source: loaded.filterSource,
-      items: selectFeedItems(loaded.items, loaded.filterSource, query, now),
+      items: selectedItems,
       fetchedCount: loaded.items.length,
       cache: loaded.cache,
     });
@@ -1693,6 +1819,7 @@ export async function runIngestForTopic(
     }
     if (loaded.status === "partial") errors.push(loaded.error);
     newsApiFetched += loaded.items.length;
+    selected += loaded.items.length;
     itemBatches.push({
       source: {
         url: `${NEWS_API_ENDPOINT}#${index + 1}`,
@@ -1708,9 +1835,9 @@ export async function runIngestForTopic(
   for (const batch of itemBatches) {
     const source = batch.source;
 
-    // `fetched` is the raw source-response count. Relevance and per-source
-    // caps affect the work below, while inserted/deduped show durable
-    // outcomes.
+    // `fetched` is the parsed source-response count after the parser safety
+    // bound. `selected` captures the additional topic/freshness/source-cap
+    // filtering boundary, while inserted/deduped show durable outcomes.
     fetched += batch.fetchedCount;
     for (const item of batch.items) {
       try {
@@ -1720,6 +1847,7 @@ export async function runIngestForTopic(
         // Exact-URL dedupe.
         const exact = recent.find((r) => r.canonicalUrl === canonical);
         if (exact) {
+          await rememberArticleSourceUrl(deps, exact.id, item.url);
           deduped += 1;
           continue;
         }
@@ -1729,23 +1857,24 @@ export async function runIngestForTopic(
           (r) => isLikelyRecentSyndication(item, r, threshold),
         );
         if (nearDuplicate) {
-          const resolved = await resolveOutlet(deps, item.url, source.sourceKind ?? "publisher");
+          const resolved = await resolveOutlet(deps, item.url, source.sourceKind ?? "publisher", item.sourceName);
           if (!resolved) {
             unresolvedOutlets += 1;
             if (batch.cache) sourcesNeedingReplay.add(batch.cache.feedUrl);
             continue;
           }
           if (resolved.wasUnknown) unknownOutlets += 1;
-          const created = await deps.db.insertSyndication({
+          const created = await operationWithRetry(() => deps.db.insertSyndication({
             topicId: topic.id,
             outletId: resolved.outlet.id,
             canonicalUrl: canonical,
+            sourceUrl: item.url,
             title: item.title,
             author: item.author,
             publishedAt: item.publishedAt,
             excerpt: item.excerpt ? makeExcerpt(stripHtml(item.excerpt)) : null,
             dedupeOf: nearDuplicate.id,
-          });
+          }));
           if (!created) {
             throw new Error("Syndication insert returned no durable record");
           }
@@ -1754,6 +1883,8 @@ export async function runIngestForTopic(
             // Keep same-run syndications in the comparison set so a story
             // repeated by several feeds is not repeatedly reclassified as new.
             recent.push({ id: created.id, title: item.title, canonicalUrl: canonical, publishedAt: item.publishedAt });
+          } else {
+            await rememberArticleSourceUrl(deps, created.id, item.url);
           }
           continue;
         }
@@ -1762,7 +1893,7 @@ export async function runIngestForTopic(
         // enrichment. This keeps collection durable when HTML is slow or
         // unavailable; the bounded enrichment pass below can be retried by
         // the next cycle's backfill.
-        const resolved = await resolveOutlet(deps, item.url, source.sourceKind ?? "publisher");
+        const resolved = await resolveOutlet(deps, item.url, source.sourceKind ?? "publisher", item.sourceName);
         if (!resolved) {
           unresolvedOutlets += 1;
           if (batch.cache) sourcesNeedingReplay.add(batch.cache.feedUrl);
@@ -1771,10 +1902,11 @@ export async function runIngestForTopic(
         if (resolved.wasUnknown) unknownOutlets += 1;
 
         const feedExcerpt = item.excerpt ? makeExcerpt(stripHtml(item.excerpt)) : "";
-        const created = await deps.db.insertArticle({
+        const created = await operationWithRetry(() => deps.db.insertArticle({
           topicId: topic.id,
           outletId: resolved.outlet.id,
           canonicalUrl: canonical,
+          sourceUrl: item.url,
           title: item.title,
           author: item.author,
           publishedAt: item.publishedAt,
@@ -1782,11 +1914,12 @@ export async function runIngestForTopic(
           snapshotKey: null,
           excerpt: feedExcerpt || null,
           dedupeOf: null,
-        });
+        }));
         if (!created) {
           throw new Error("Article insert returned no durable record");
         }
         if (!created.inserted) {
+          await rememberArticleSourceUrl(deps, created.id, item.url);
           deduped += 1;
           continue;
         }
@@ -1795,6 +1928,7 @@ export async function runIngestForTopic(
         pendingEnrichments.push({
           articleId: created.id,
           topicId: topic.id,
+          fetchUrl: item.url,
           canonicalUrl: canonical,
           title: item.title,
           publishedAt: item.publishedAt,
@@ -1858,14 +1992,18 @@ export async function runIngestForTopic(
   const failureCount = feedFailures + newsApiFailures + newsApiPartialFailures + newsApiResultsTruncated + backfillFailures + articleFetchFailures + articleContentUpdateFailures + articleEnrichmentDeferred + itemFailures + unresolvedOutlets + snapshotFailures + embeddingFailures;
   const configuredSources = feeds.length + newsApiSources.length;
   const failedSources = feedFailures + newsApiFailures;
+  if (configuredSources === 0) {
+    errors.push("No RSS or active discovery sources are configured");
+  }
   return {
     topicSlug: topic.slug,
-    status: configuredSources > 0 && failedSources === configuredSources
+    status: configuredSources === 0 || failedSources === configuredSources
       ? "failed"
       : failureCount > 0
         ? "partial"
         : "ok",
     errors: errors.slice(0, 20),
+    selected,
     fetched,
     inserted,
     deduped,
@@ -1876,6 +2014,8 @@ export async function runIngestForTopic(
     backfillAttempts,
     backfilled,
     backfillFailures,
+    newsApiConfigured,
+    newsApiSkipped,
     newsApiFetched,
     newsApiNotModified,
     newsApiFailures,

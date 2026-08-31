@@ -37,7 +37,7 @@ jobs:
           MAX_AGE_HOURS: ${{ inputs.max_age_hours || '72' }}
         run: |
           set -o pipefail
-          pnpm audit:feeds -- --max-age-hours "$MAX_AGE_HOURS" | tee feed-audit.json
+          pnpm audit:feeds -- --max-age-hours "$MAX_AGE_HOURS" --attempts 3 | tee feed-audit.json
 
       - name: Upload audit report
         if: always()

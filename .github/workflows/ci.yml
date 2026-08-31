@@ -45,6 +45,33 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      - name: Production data-boundary smoke
+        run: |
+          set -euo pipefail
+          pnpm --filter @news/web exec next start -p 3000 > app-boundary.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health > /dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "Next server did not become ready"
+              exit 1
+            fi
+            sleep 1
+          done
+          pnpm app:smoke
+
+      - name: Upload production-boundary log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-boundary-log
+          path: app-boundary.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   e2e:
     name: Playwright E2E
     runs-on: ubuntu-latest
@@ -80,6 +107,44 @@ jobs:
           name: playwright-report
           path: apps/web/playwright-report/
           retention-days: 7
+
+  database-smoke:
+    name: Database-backed ingest smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: news
+          POSTGRES_PASSWORD: news
+          POSTGRES_DB: news
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U news -d news"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://news:news@localhost:5432/news
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply committed migrations
+        run: pnpm db:migrate
+
+      - name: Seed and exercise real ingest persistence
+        run: pnpm db:smoke
 
   docker:
     name: Docker image builds

@@ -42,8 +42,9 @@ rest of the topic batch. Fresh source validators are acknowledged only after
 item processing; failed, unresolved, or unparseable responses clear validators
 so the next run replays the source instead of hiding the item behind a `304` or
 bypassing its configured fallback chain. If an article or syndication insert
-returns no durable record, it is treated as an item failure and the source is
-replayed.
+temporarily throws, the conflict-safe write is retried up to three times. If it
+still returns no durable record or fails, it is treated as an item failure and
+the source is replayed.
 Optional News API discovery is success-cache-throttled
 per query and consumes a bounded number of result pages (three by default,
 five at most), using `totalResults` to recover more in-window articles than
@@ -52,6 +53,12 @@ fails or the configured page cap is reached; `newsApiPagesFetched`,
 `newsApiPartialFailures`, and `newsApiResultsTruncated` make that boundary
 auditable. `newsApiNotModified` prevents a frequent ingest cron from
 exhausting the provider quota while retaining the curated RSS lane.
+`newsApiConfigured` and `newsApiSkipped` make missing optional discovery
+capacity visible without treating a healthy RSS-only run as failed. A topic
+with neither an active RSS source nor an enabled discovery lane fails closed.
+`fetched` is the parsed item count after the parser safety bound; `selected` is
+the count retained after topic relevance, freshness, and per-source caps. This
+separates a quiet/filtering outcome from a transport failure in run metrics.
 RSS source caps are applied after topic relevance, age, and future-date
 filtering, so an unrelated headline at the top of a broad feed cannot hide a
 slightly older matching report. Parsing still has a hard 1,000-item bound per
@@ -64,4 +71,7 @@ filter. If every fallback is unavailable, the healthy primary result is
 retained rather than being misreported as a source failure.
 Fresh embeddings are sent in bounded batches with
 per-article fallback, and the OpenAI embedder applies timeout, `Retry-After`,
-and transient-status retries before that fallback is used.
+and transient-status retries before that fallback is used. The default RSS,
+HTML, and JSON transport client allows 20 seconds per attempt and makes up to
+three attempts for transient network, rate-limit, and server failures;
+source-specific settings can tighten those bounds for slower discovery lanes.

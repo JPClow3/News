@@ -339,11 +339,14 @@ OpenAI intelligence enrichment is configured.
 Apply schema definitions from [`packages/db/src/schema.ts`](../packages/db/src/schema.ts):
 
 ```bash
-# Push schema directly to target database
-DATABASE_URL="your-connection-string" pnpm db:push
+# Apply the committed migration history to the target database
+DATABASE_URL="your-connection-string" pnpm db:migrate
 
-# Or generate SQL migration files
+# Generate a new migration locally after changing the schema
 DATABASE_URL="your-connection-string" pnpm db:generate
+
+# Direct schema push is for disposable development branches only
+DATABASE_URL="your-connection-string" pnpm db:push
 ```
 
 ### Branching & Promotion Workflow
@@ -364,9 +367,9 @@ gitGraph
 ```
 
 1. **Feature Branching**: Create a temporary Neon branch `feat-x` from `staging`.
-2. **Schema Test**: Run `pnpm db:push` against `feat-x`.
-3. **Merge to Staging**: Apply to `staging` branch and run pipelines for 24h.
-4. **Promote to Production**: Apply migration to Neon `main` branch.
+2. **Schema Test**: Run `pnpm db:migrate` against `feat-x`.
+3. **Merge to Staging**: Apply the committed migration to the `staging` branch and run pipelines for 24h.
+4. **Promote to Production**: Apply the same committed migration to Neon `main` before deploying the Worker.
 
 ### Backup & Disaster Recovery
 
@@ -393,10 +396,13 @@ Cron triggers configured in `apps/web/wrangler.jsonc`:
 
 The `/api/health/pipeline` endpoint is suitable for an external monitor. It
 returns a per-topic summary of ingest and intelligence freshness from the
-durable run ledgers, and responds with `503` when a stage is missing, stale,
-interrupted, partial, or failed. `/api/health/ready` is the collection
-readiness probe; its intelligence check is informational because extraction
-can continue without the optional provider key.
+durable run ledgers, plus transport/cache status for every configured RSS/Atom
+or News API collection lane. Source entries are classified as `ok`, `failed`,
+`stale`, or `missing`, and raw cached error text is not exposed. The endpoint responds with
+`503` when a pipeline stage is missing, stale, interrupted, partial, or failed.
+`/api/health/ready` is the collection readiness probe; its `intelligence` and
+`discovery` checks are informational because curated extraction can continue
+without the optional OpenAI or News API keys.
 
 ## Observability & Monitoring
 

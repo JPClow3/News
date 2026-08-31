@@ -47,6 +47,9 @@ const topic = await db.query.topics.findFirst({
 # Push schema changes to the active DATABASE_URL
 pnpm --filter @news/db push
 
+# Apply committed migrations to the active DATABASE_URL
+pnpm --filter @news/db migrate
+
 # Generate migration files
 pnpm --filter @news/db generate
 ```

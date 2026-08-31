@@ -5,6 +5,8 @@ export type RssItem = {
   url: string;
   title: string;
   author: string | null;
+  /** Publisher label supplied by a discovery API, when available. */
+  sourceName?: string | null;
   publishedAt: Date;
   excerpt: string | null;
   categories: string[];
@@ -115,6 +117,22 @@ function parseDate(value: string | null | undefined): Date | null {
   return Number.isFinite(d.getTime()) ? d : null;
 }
 
+function pickDateField(raw: Record<string, unknown>, directKeys: string[]): Date | null {
+  const values = directKeys.map((key) => raw[key]);
+  const suffixes = new Set(directKeys.map((key) => key.toLowerCase().replace(/^.*:/, "")));
+  for (const [key, value] of Object.entries(raw)) {
+    const separator = key.lastIndexOf(":");
+    if (separator > 0 && suffixes.has(key.slice(separator + 1).toLowerCase())) {
+      values.push(value);
+    }
+  }
+  for (const value of values) {
+    const date = parseDate(pickText(value));
+    if (date) return date;
+  }
+  return null;
+}
+
 function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
   const url = pickAlternateLink(raw.link);
   const description =
@@ -124,9 +142,7 @@ function normalizeAtomItem(raw: Record<string, unknown>): RssItem | null {
   const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
-  const publishedAt =
-    parseDate(pickText(raw.published as unknown as string | null) ?? null) ??
-    parseDate(pickText(raw.updated as unknown as string | null) ?? null);
+  const publishedAt = pickDateField(raw, ["published", "updated"]);
 
   if (!publishedAt) return null;
 
@@ -153,11 +169,7 @@ function normalizeRssItem(raw: Record<string, unknown>): RssItem | null {
   const title = pickText(raw.title) ?? fallbackTitle(description);
   if (!url || !title) return null;
 
-  const publishedAt =
-    parseDate(pickText(raw["pubDate"] as unknown)) ??
-    parseDate(pickText(raw["dc:date"] as unknown)) ??
-    parseDate(pickText(raw["published"] as unknown)) ??
-    parseDate(pickText(raw["updated"] as unknown));
+  const publishedAt = pickDateField(raw, ["pubDate", "dc:date", "published", "updated"]);
 
   if (!publishedAt) return null;
 

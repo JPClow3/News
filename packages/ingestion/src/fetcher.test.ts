@@ -44,11 +44,32 @@ describe("createDefaultFetcher", () => {
     expect(receivedHeaders?.get("user-agent")).toBe("curl/8.0 news-bot/0.1 (+ingest)");
   });
 
-  it("retries transient HTTP failures", async () => {
+  it("uses three attempts by default for transient HTTP failures", async () => {
     let calls = 0;
     const impl: HttpFetch = async () => {
       calls += 1;
-      return calls === 1 ? new Response("busy", { status: 503 }) : new Response("feed", { status: 200 });
+      return calls < 3 ? new Response("busy", { status: 503 }) : new Response("feed", { status: 200 });
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { timeoutMs: 100 }).fetchText("https://example.test/feed.xml"),
+    ).resolves.toBe("feed");
+    expect(calls).toBe(3);
+  });
+
+  it("retries when a successful response body cannot be read", async () => {
+    let calls = 0;
+    const impl: HttpFetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("body failed"));
+          },
+        });
+        return new Response(body, { status: 200 });
+      }
+      return new Response("feed", { status: 200 });
     };
 
     await expect(

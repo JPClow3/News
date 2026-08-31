@@ -12,6 +12,8 @@ vi.mock("@/lib/server/runtime-env", () => ({
 import { GET } from "../route";
 
 describe("/api/health/ready", () => {
+  const schemaRows = ["topics", "articles", "feed_cache", "briefings"].map((table_name) => ({ table_name }));
+
   afterEach(() => {
     for (const key of Object.keys(runtime)) delete runtime[key];
     getDb.mockReset();
@@ -27,6 +29,7 @@ describe("/api/health/ready", () => {
         database: "not_configured",
         snapshots: "not_configured",
         intelligence: "optional_not_configured",
+        discovery: "optional_not_configured",
       },
     });
     expect(getDb).not.toHaveBeenCalled();
@@ -34,7 +37,9 @@ describe("/api/health/ready", () => {
 
   it("returns 503 when the database is ready but snapshots are not configured", async () => {
     runtime.DATABASE_URL = "postgresql://example.test/news";
-    const execute = vi.fn().mockResolvedValue({ rows: [{ 1: 1 }] });
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ 1: 1 }] })
+      .mockResolvedValueOnce({ rows: schemaRows });
     getDb.mockReturnValue({ execute });
 
     const res = await GET();
@@ -44,17 +49,22 @@ describe("/api/health/ready", () => {
       status: "not_ready",
       checks: {
         database: "ok",
+        schema: "ok",
         snapshots: "not_configured",
         intelligence: "optional_not_configured",
+        discovery: "optional_not_configured",
       },
     });
-    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it("returns ready after database and snapshots are configured", async () => {
     runtime.DATABASE_URL = "postgresql://example.test/news";
+    runtime.NEWS_API_KEY = "news-api-test-key";
     runtime.SNAPSHOT_BUCKET = {};
-    const execute = vi.fn().mockResolvedValue({ rows: [{ 1: 1 }] });
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ 1: 1 }] })
+      .mockResolvedValueOnce({ rows: schemaRows });
     getDb.mockReturnValue({ execute });
 
     const res = await GET();
@@ -64,11 +74,13 @@ describe("/api/health/ready", () => {
       status: "ready",
       checks: {
         database: "ok",
+        schema: "ok",
         snapshots: "ok",
         intelligence: "optional_not_configured",
+        discovery: "ok",
       },
     });
-    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it("returns 503 when the database probe fails", async () => {
@@ -81,7 +93,25 @@ describe("/api/health/ready", () => {
     expect(res.status).toBe(503);
     await expect(res.json()).resolves.toMatchObject({
       status: "not_ready",
-      checks: { database: "error", snapshots: "ok" },
+      checks: { database: "error", schema: "unknown", snapshots: "ok", discovery: "optional_not_configured" },
     });
+  });
+
+  it("returns 503 when the database is reachable but migrations are missing", async () => {
+    runtime.DATABASE_URL = "postgresql://example.test/news";
+    runtime.SNAPSHOT_BUCKET = {};
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ 1: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ table_name: "topics" }] });
+    getDb.mockReturnValue({ execute });
+
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    await expect(res.json()).resolves.toMatchObject({
+      status: "not_ready",
+      checks: { database: "ok", schema: "unavailable", snapshots: "ok" },
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });

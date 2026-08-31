@@ -4,6 +4,8 @@ import { createStubEmbedder } from "./embeddings";
 import {
   runIngestForAllTopics,
   runIngestForTopic,
+  newsApiCacheKey,
+  normalizeNewsApiSources,
   selectBackfillCandidates,
   type FeedCacheRecord,
   type IngestDatabase,
@@ -21,6 +23,7 @@ type State = {
     topicId: string;
     outletId: string;
     canonicalUrl: string;
+    sourceUrl?: string | null;
     title: string;
     author: string | null;
     publishedAt: Date;
@@ -92,6 +95,8 @@ function makeFakeDb(seed: {
           id: a.id,
           title: a.title,
           canonicalUrl: a.canonicalUrl,
+          sourceUrl: a.sourceUrl,
+          outletId: a.outletId,
           publishedAt: a.publishedAt,
           snapshotKey: a.snapshotKey,
           excerpt: a.excerpt,
@@ -132,6 +137,10 @@ function makeFakeDb(seed: {
         target.snapshotKey = key;
         counters.snapshotsWritten += 1;
       }
+    },
+    async setArticleSourceUrl(articleId, sourceUrl) {
+      const target = state.articles.find((a) => a.id === articleId);
+      if (target && !target.sourceUrl) target.sourceUrl = sourceUrl;
     },
     async updateArticleContent(articleId, content) {
       const target = state.articles.find((a) => a.id === articleId);
@@ -229,6 +238,191 @@ const fakeFetcher = {
 /* ── Tests ──────────────────────────────────────────────────────── */
 
 describe("runIngestForTopic (e2e)", () => {
+  it("normalizes News API filters before request and cache construction", () => {
+    expect(normalizeNewsApiSources({
+      newsApi: {
+        query: "  OpenAI  ",
+        language: "EN-us",
+        domains: [" Reuters.com ", "apnews.com", "reuters.com", ""],
+        searchIn: ["content", "title", "title", "invalid" as never],
+      },
+    })).toEqual([{
+      query: "OpenAI",
+      language: "en",
+      domains: ["apnews.com", "reuters.com"],
+      searchIn: ["content", "title"],
+      pageSize: undefined,
+      maxPages: undefined,
+      refreshIntervalMinutes: undefined,
+      fetchTimeoutMs: undefined,
+      fetchMaxAttempts: undefined,
+    }]);
+  });
+
+  it("uses a stable cache identity for equivalent News API filters", () => {
+    const query = { maxAgeHours: 72 };
+    expect(newsApiCacheKey(
+      {
+        query: "  OpenAI  ",
+        language: "EN",
+        domains: ["Reuters.com", "apnews.com", "reuters.com"],
+        searchIn: ["content", "title"],
+        pageSize: 50,
+        maxPages: 3,
+      },
+      query,
+    )).toBe(newsApiCacheKey(
+      {
+        query: "OpenAI",
+        language: "en",
+        domains: ["apnews.com", "reuters.com"],
+        searchIn: ["title", "content"],
+        pageSize: 50,
+        maxPages: 3,
+      },
+      query,
+    ));
+  });
+
+  it("fetches a publisher with the original URL while storing its canonical identity", async () => {
+    const db = makeFakeDb();
+    const rawUrl = "https://www.reuters.com/world/europe/original-route?utm_source=feed";
+    const requestedUrls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/original-url.xml"] },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() {
+            return {
+              status: 200,
+              body: `<?xml version="1.0"?><rss version="2.0"><channel><item>
+                <title>Ukraine preserves the publisher route during enrichment</title>
+                <link>${rawUrl}</link>
+                <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+              </item></channel></rss>`,
+              etag: null,
+              lastModified: null,
+            };
+          },
+          async fetchHtml(url) {
+            requestedUrls.push(url);
+            return "<article><p>Publisher evidence remains available through the original route while canonical identity removes only tracking parameters for deduplication.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+    expect(requestedUrls).toEqual([rawUrl]);
+    expect(db.state.articles[0]?.canonicalUrl).toBe("https://www.reuters.com/world/europe/original-route");
+    expect(db.state.articles[0]?.sourceUrl).toBe(rawUrl);
+  });
+
+  it("uses the persisted publisher URL when repairing an incomplete article", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    const rawUrl = "https://publisher.example/story?output=amp&utm_source=feed";
+    const created = await db.insertArticle({
+      topicId: "topic-1",
+      outletId: "outlet-reuters",
+      canonicalUrl: "https://publisher.example/story",
+      sourceUrl: rawUrl,
+      title: "A recoverable publisher report",
+      author: null,
+      publishedAt: new Date("2026-08-29T12:00:00Z"),
+      excerpt: "Publisher feed excerpt retained while the first scrape was unavailable.",
+      wordCount: null,
+      snapshotKey: null,
+      dedupeOf: null,
+    });
+    expect(created).not.toBeNull();
+    expect(created?.inserted).toBe(true);
+    const requestedUrls: string[] = [];
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/recovery-feed.xml"] },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() {
+            return `<?xml version="1.0"?><rss version="2.0"><channel><item>
+              <title>A recoverable publisher report</title>
+              <link>${rawUrl}</link>
+              <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+            </item></channel></rss>`;
+          },
+          async fetchHtml(url) {
+            requestedUrls.push(url);
+            return "<article><p>Recovered publisher evidence contains enough durable context to repair the stored article and its embedding.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore,
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(requestedUrls).toContain(rawUrl);
+    expect(result).toMatchObject({ backfillAttempts: 1, backfilled: 1, inserted: 0 });
+  });
+
+  it("learns the original route when a legacy row is rediscovered", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    const canonicalUrl = "https://legacy.example/story";
+    const rawUrl = `${canonicalUrl}?utm_source=legacy`;
+    await db.insertArticle({
+      topicId: "topic-1",
+      outletId: "outlet-reuters",
+      canonicalUrl,
+      title: "A legacy article awaiting recovery",
+      author: null,
+      publishedAt: new Date("2026-08-29T12:00:00Z"),
+      excerpt: "Legacy feed excerpt retained while the original route was not yet stored.",
+      wordCount: null,
+      snapshotKey: null,
+      dedupeOf: null,
+    });
+    const requestedUrls: string[] = [];
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel><item>
+      <title> A legacy article awaiting recovery </title>
+      <link>${rawUrl}</link>
+      <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+    </item></channel></rss>`;
+    const fetcher = {
+      async fetchText() { return feed; },
+      async fetchHtml(url: string) {
+        requestedUrls.push(url);
+        if (url === canonicalUrl) throw new Error("canonical route has no article representation");
+        return "<article><p>Recovered evidence from the original publisher route contains enough detail for durable storage and later digestion.</p></article>";
+      },
+    };
+
+    const first = await runIngestForTopic(
+      { ...makeTopic(), query: { rssFeeds: ["https://example.test/legacy-recovery.xml"] } },
+      { db, fetcher, embedder: createStubEmbedder(8), snapshotStore, now: () => new Date("2026-08-29T13:00:00Z") },
+    );
+    const second = await runIngestForTopic(
+      { ...makeTopic(), query: { rssFeeds: ["https://example.test/legacy-recovery.xml"] } },
+      { db, fetcher, embedder: createStubEmbedder(8), snapshotStore, now: () => new Date("2026-08-29T14:00:00Z") },
+    );
+
+    expect(first.articleFetchFailures).toBe(1);
+    expect(db.state.articles[0]?.sourceUrl).toBe(rawUrl);
+    expect(requestedUrls).toEqual([canonicalUrl, rawUrl]);
+    expect(second).toMatchObject({ backfillAttempts: 1, backfilled: 1, snapshots: 1, status: "ok" });
+  });
+
   it("selects backfill work fairly across outlets", () => {
     const incomplete = (id: string, outletId: string) => ({
       id,
@@ -272,6 +466,41 @@ describe("runIngestForTopic (e2e)", () => {
     expect(db.state.articles).toHaveLength(3);
     const syndications = db.state.articles.filter((a) => a.dedupeOf !== null);
     expect(syndications).toHaveLength(1);
+  });
+
+  it("does not persist a CDN challenge as article evidence", async () => {
+    const db = makeFakeDb();
+    const snapshotStore = new InMemorySnapshotStore();
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel><item>
+      <title>Ukraine officials publish a durable evidence update</title>
+      <link>https://blocked.example/ukraine-update</link>
+      <pubDate>Fri, 28 Aug 2026 12:00:00 +0000</pubDate>
+      <description>Publisher excerpt retained while the full article is temporarily unavailable.</description>
+    </item></channel></rss>`;
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: { rssFeeds: ["https://example.test/blocked-feed.xml"], keywords: ["ukraine"] },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() { return { status: 200, body: feed, etag: null, lastModified: null }; },
+          async fetchHtml() {
+            return "<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing this site. Enable JavaScript and cookies to continue.</body></html>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore,
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result).toMatchObject({ inserted: 1, articleFetchFailures: 1, snapshots: 0, status: "partial" });
+    expect(db.state.articles[0]?.snapshotKey).toBeNull();
+    expect(db.state.articles[0]?.excerpt).toContain("Publisher excerpt retained");
+    expect(snapshotStore.size()).toBe(0);
   });
 
   it("reserves all headlines before bounded article enrichment begins", async () => {
@@ -433,6 +662,32 @@ describe("runIngestForTopic (e2e)", () => {
     expect(db.state.articles.filter((article) => article.topicId === "topic-2")).toHaveLength(3);
   });
 
+  it("retries a transient article write before isolating the item", async () => {
+    const db = makeFakeDb();
+    const insertArticle = db.insertArticle.bind(db);
+    let failedAttempts = 0;
+    db.insertArticle = async (row) => {
+      if (row.canonicalUrl.endsWith("/drones-ukraine") && failedAttempts < 2) {
+        failedAttempts += 1;
+        throw new Error("temporary article write failure");
+      }
+      return insertArticle(row);
+    };
+
+    const result = await runIngestForTopic(makeTopic(), {
+      db,
+      fetcher: fakeFetcher,
+      embedder: createStubEmbedder(),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-26T06:00:00Z"),
+    });
+
+    expect(failedAttempts).toBe(2);
+    expect(result.status).toBe("ok");
+    expect(result.itemFailures).toBe(0);
+    expect(result.inserted).toBe(2);
+  });
+
   it("isolates an item write failure and continues with later feed items", async () => {
     const db = makeFakeDb();
     const insertArticle = db.insertArticle.bind(db);
@@ -463,11 +718,11 @@ describe("runIngestForTopic (e2e)", () => {
     </channel></rss>`;
     const validators: Array<string | null> = [];
     let feedCalls = 0;
-    let failFirstInsert = true;
+    let failedInsertAttempts = 0;
     const insertArticle = db.insertArticle.bind(db);
     db.insertArticle = async (row) => {
-      if (failFirstInsert && row.canonicalUrl.endsWith("/grid-plan")) {
-        failFirstInsert = false;
+      if (failedInsertAttempts < 3 && row.canonicalUrl.endsWith("/grid-plan")) {
+        failedInsertAttempts += 1;
         throw new Error("temporary article write failure");
       }
       return insertArticle(row);
@@ -833,6 +1088,45 @@ describe("runIngestForTopic (e2e)", () => {
     ]);
     expect(result.feedFailures).toBe(0);
     expect(result.inserted).toBe(2);
+  });
+
+  it("marks an empty feed as failed when no fallback can supply evidence", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{ url: "https://example.test/empty.xml" }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchFeed() {
+            return {
+              status: 200,
+              body: "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Empty</title></channel></rss>",
+              etag: '"empty-v1"',
+              lastModified: null,
+            };
+          },
+          async fetchHtml() { return "<article><p>unused</p></article>"; },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.feedFailures).toBe(1);
+    expect(result.inserted).toBe(0);
+    expect(result.errors).toContain("RSS parse failed: https://example.test/empty.xml");
+    expect(db.state.feedCache.get("https://example.test/empty.xml")).toMatchObject({
+      lastStatus: 200,
+      lastError: "Feed contained no parseable dated items",
+      etag: null,
+    });
   });
 
   it("falls back when a valid primary feed has no current topic evidence", async () => {
@@ -1209,6 +1503,45 @@ describe("runIngestForTopic (e2e)", () => {
     });
   });
 
+  it("does not cache a malformed non-empty News API response as a healthy empty result", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic("ai-regulation"),
+        query: { newsApi: { query: "OpenAI", refreshIntervalMinutes: 60 } },
+      },
+      {
+        db,
+        newsApiKey: "secret-test-key",
+        fetcher: {
+          async fetchText() { throw new Error("unexpected legacy feed request"); },
+          async fetchJson() {
+            return {
+              status: "ok",
+              totalResults: 1,
+              articles: [{ title: "[Removed]", url: null, publishedAt: null }],
+            };
+          },
+          async fetchHtml() { throw new Error("unexpected article request"); },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+        now: () => new Date("2026-08-29T13:00:00Z"),
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "failed",
+      newsApiFailures: 1,
+      newsApiFetched: 0,
+      inserted: 0,
+    });
+    expect([...db.state.feedCache.values()][0]).toMatchObject({
+      lastStatus: null,
+      lastError: "News API returned results but no usable articles",
+    });
+  });
+
   it("pages through high-volume News API results and records a bounded truncation", async () => {
     const db = makeFakeDb();
     const requestedPages: number[] = [];
@@ -1222,6 +1555,7 @@ describe("runIngestForTopic (e2e)", () => {
       status: "ok",
       totalResults: 5,
       articles: [0, 1].map((offset) => ({
+        source: { id: "discovery-desk", name: "Discovery Desk" },
         title: titles[(page - 1) * 2 + offset],
         url: `https://discovery.example/story-${page}-${offset}`,
         publishedAt: `2026-08-29T${String(12 - page).padStart(2, "0")}:${String(offset).padStart(2, "0")}:00Z`,
@@ -1260,6 +1594,7 @@ describe("runIngestForTopic (e2e)", () => {
       newsApiPartialFailures: 0,
       inserted: 4,
     });
+    expect(db.state.outlets.find((outlet) => outlet.domain === "discovery.example")?.name).toBe("Discovery Desk");
   });
 
   it("keeps page-one News API results when a later page fails", async () => {
@@ -1366,7 +1701,29 @@ describe("runIngestForTopic (e2e)", () => {
     );
 
     expect(result.newsApiFailures).toBe(0);
+    expect(result.newsApiConfigured).toBe(1);
+    expect(result.newsApiSkipped).toBe(1);
     expect(result.status).toBe("ok");
+  });
+
+  it("fails closed when a topic has no active collection source", async () => {
+    const result = await runIngestForTopic(
+      { ...makeTopic(), query: { keywords: ["ukraine"] } },
+      {
+        db: makeFakeDb(),
+        fetcher: fakeFetcher,
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: "failed",
+      fetched: 0,
+      newsApiConfigured: 0,
+      newsApiSkipped: 0,
+    });
+    expect(result.errors).toContain("No RSS or active discovery sources are configured");
   });
 
   it("matches topic terms found in a feed category or article URL", async () => {
@@ -1429,12 +1786,22 @@ describe("runIngestForTopic (e2e)", () => {
     );
 
     expect(result.fetched).toBe(3);
+    expect(result.selected).toBe(1);
     expect(result.inserted).toBe(1);
     expect(db.state.articles[0]?.canonicalUrl).toBe("https://example.test/ukraine/update");
   });
 
   it("keeps the feed excerpt and discovers an unknown outlet when HTML is unavailable", async () => {
     const db = makeFakeDb();
+    const createOutlet = db.createOutlet!.bind(db);
+    let failedOutletAttempts = 0;
+    db.createOutlet = async (row) => {
+      if (failedOutletAttempts < 2) {
+        failedOutletAttempts += 1;
+        throw new Error("temporary outlet write failure");
+      }
+      return createOutlet(row);
+    };
     const feed = `<?xml version="1.0"?><rss version="2.0"><channel><item>
       <title>New outlet reports Ukraine infrastructure damage</title>
       <link>https://new-outlet.example/articles/ukraine-damage</link>
@@ -1470,6 +1837,7 @@ describe("runIngestForTopic (e2e)", () => {
       snapshotFailures: 0,
     });
     expect(result.errors).toContain("Article fetch failed: https://new-outlet.example/articles/ukraine-damage");
+    expect(failedOutletAttempts).toBe(2);
     expect(db.state.articles[0]?.excerpt).toContain("Ukraine infrastructure was damaged");
     expect(db.state.outlets.some((outlet) => outlet.domain === "new-outlet.example")).toBe(true);
   });
@@ -1506,6 +1874,41 @@ describe("runIngestForTopic (e2e)", () => {
     expect(result.inserted).toBe(1);
     expect(db.state.outlets.find((outlet) => outlet.domain === "openai.com")?.name).toBe("OpenAI");
     expect(db.state.outlets.find((outlet) => outlet.domain === "openai.com")?.sourceKind).toBe("first_party");
+  });
+
+  it("uses canonical display names for newly discovered public evidence sources", async () => {
+    const db = makeFakeDb();
+    const result = await runIngestForTopic(
+      {
+        ...makeTopic(),
+        query: {
+          rssSources: [{ url: "https://example.test/known-feed.xml", sourceKind: "government" }],
+        },
+      },
+      {
+        db,
+        fetcher: {
+          async fetchText() {
+            return `<?xml version="1.0"?><rss version="2.0"><channel><item>
+              <title>Institutional update</title>
+              <link>https://news.un.org/story/ukraine-update</link>
+              <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+            </item></channel></rss>`;
+          },
+          async fetchHtml() {
+            return "<article><p>Institutional reporting with enough detail to persist as evidence and create a durable snapshot.</p></article>";
+          },
+        },
+        embedder: createStubEmbedder(8),
+        snapshotStore: new InMemorySnapshotStore(),
+      },
+    );
+
+    expect(result.inserted).toBe(1);
+    expect(db.state.outlets.find((outlet) => outlet.domain === "news.un.org")).toMatchObject({
+      name: "UN News",
+      sourceKind: "government",
+    });
   });
 
   it("backfills a row whose first article scrape failed instead of deduping it forever", async () => {
@@ -1574,6 +1977,13 @@ describe("runIngestForTopic (e2e)", () => {
     const baseEmbedder = createStubEmbedder(8);
     let snapshotAttempts = 0;
     let embeddingAttempts = 0;
+    let cacheAttempts = 0;
+    const upsertFeedCache = db.upsertFeedCache!.bind(db);
+    db.upsertFeedCache = async (row) => {
+      cacheAttempts += 1;
+      if (cacheAttempts < 3) throw new Error("temporary feed cache error");
+      await upsertFeedCache(row);
+    };
     const snapshotStore = {
       async put() {
         snapshotAttempts += 1;
@@ -1606,6 +2016,7 @@ describe("runIngestForTopic (e2e)", () => {
     expect(result?.status).toBe("ok");
     expect(snapshotAttempts).toBe(3);
     expect(embeddingAttempts).toBe(2);
+    expect(cacheAttempts).toBe(3);
     expect(db.state.ingestRuns).toHaveLength(1);
     expect(db.state.ingestRuns[0]).toMatchObject({ status: "ok", errors: [] });
     expect(db.state.ingestRuns[0]?.finishedAt).toBeInstanceOf(Date);

@@ -12,9 +12,12 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "audit:feeds": "node --experimental-strip-types scripts/audit-feeds.mjs",
+    "app:smoke": "node scripts/app-server-smoke.mjs",
     "e2e": "turbo run e2e",
     "db:generate": "pnpm --filter @news/db generate",
+    "db:migrate": "pnpm --filter @news/db migrate",
     "db:push": "pnpm --filter @news/db push",
+    "db:smoke": "tsx scripts/db-smoke.mjs",
     "build:cf": "pnpm --filter @news/web build:cf",
     "preview:cf": "pnpm --filter @news/web preview:cf",
     "deploy:worker": "pnpm --filter @news/web exec wrangler deploy --config wrangler.jsonc --autoconfig=false",
@@ -27,6 +30,7 @@
   },
   "devDependencies": {
     "turbo": "^2.5.0",
+    "tsx": "^4.23.12",
     "typescript": "^5.8.3"
   }
 }

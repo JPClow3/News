@@ -65,15 +65,19 @@ topic feed with bounded retries and the same RSS parser/headers used by the
 ingest worker. It exits non-zero when a configured source cannot be parsed.
 
 When `DATABASE_URL` is configured, `/` and `/topic/[slug]` load recent articles
-and outlet baselines from Postgres during the request. Without it, the local
-demo intentionally uses the fixture data in `src/lib/mock-data.ts`. A live
-topic shows a linked extractive evidence digest until the provider-backed
-briefing is available; the hourly intelligence worker validates and persists
-analysis and briefing output when `OPENAI_API_KEY` is configured.
+and outlet baselines from Postgres during the request. Development and test
+runs may use the fixture data in `src/lib/mock-data.ts`; production fails
+closed with a live-data-unavailable state when the database is missing. The
+Playwright server opts into the fixture mode explicitly with
+`NEWS_ALLOW_FIXTURE_FALLBACK=1`. A live topic shows a linked extractive
+evidence digest until the provider-backed briefing is available; the hourly
+intelligence worker validates and persists analysis and briefing output when
+`OPENAI_API_KEY` is configured.
 
 Ingestion uses curated publisher RSS/Atom feeds as its credential-free baseline.
-Each source may declare fallback feed URLs, and invalid `200` HTML responses are
-treated as failures instead of empty feeds. If `NEWS_API_KEY` is configured,
+Each source may declare fallback feed URLs, and invalid `200` HTML responses or
+valid feeds with no parseable dated items are treated as failures instead of
+empty feeds. If `NEWS_API_KEY` is configured,
 topic queries also use the optional News API discovery lane; its key is sent in
 the `X-Api-Key` header and is never placed in the request URL. Discovery follows
 the provider's `totalResults` through a bounded page window and retains earlier
@@ -81,17 +85,22 @@ pages when a later page fails, with truncation and partial-result counters in
 the ingest run metrics. If embedding enrichment is unavailable, ingest still
 persists source evidence and returns a partial run so the extractive digest can
 continue to work; later runs can repair the missing vectors.
+Ingest metrics distinguish parsed `fetched` items from `selected` items that
+survived topic relevance, freshness, and per-source caps.
 
 Health endpoints:
 
 - `/api/health` — cheap liveness check.
 - `/api/health/ready` — returns `503` until the configured database answers a
-  probe and `SNAPSHOT_BUCKET` is available for durable collection. Its
-  `checks.intelligence` field reports whether optional OpenAI enrichment is
-  configured; missing enrichment does not prevent extractive evidence capture.
+  probe, the core News tables are present, and `SNAPSHOT_BUCKET` is available
+  for durable collection. Its `checks.intelligence` field reports whether
+  optional OpenAI enrichment is configured, while `checks.discovery` reports
+  whether optional News API discovery is configured; missing optional lanes do
+  not prevent curated RSS evidence capture.
 - `/api/health/pipeline` — returns per-topic ingest/cluster/analyze/brief
-  freshness from the durable run ledgers; returns `503` for missing, stale,
-  interrupted, partial, or failed stages.
+  freshness from the durable run ledgers and transport/cache status for each
+  configured RSS/Atom or News API collection lane; returns `503` for missing,
+  stale, interrupted, partial, or failed stages.
 - `/api/cron/intelligence?stage=cluster|analyze|brief|all` — protected
   intelligence trigger; local development may omit the cron secret. Clustering
   does not require an LLM key, while analyze/brief do. Missing provider

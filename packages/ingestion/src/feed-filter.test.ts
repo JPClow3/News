@@ -21,4 +21,10 @@ describe("feed eligibility", () => {
     expect(isEligibleFeedItem(item("Specialist report"), { keywordFilter: false }, { keywords: ["ukraine"], maxAgeHours: 72 }, now)).toBe(true);
     expect(isEligibleFeedItem(item("Ukraine archive report", "2026-08-20T10:00:00Z"), {}, { keywords: ["ukraine"], maxAgeHours: 72 }, now)).toBe(false);
   });
+
+  it("matches punctuation variants without substring false positives", () => {
+    expect(isEligibleFeedItem(item("New artificial-intelligence safety rules"), {}, { keywords: ["artificial intelligence"], maxAgeHours: 72 }, now)).toBe(true);
+    expect(isEligibleFeedItem(item("COP28 negotiators publish a climate update"), {}, { keywords: ["cop"], maxAgeHours: 72 }, now)).toBe(true);
+    expect(isEligibleFeedItem(item("Copper exports increase this quarter"), {}, { keywords: ["cop"], maxAgeHours: 72 }, now)).toBe(false);
+  });
 });

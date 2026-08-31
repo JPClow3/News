@@ -5,7 +5,10 @@ import { parseRssFeed } from "../packages/ingestion/src/rss.ts";
 const DEFAULT_ACCEPT = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1";
 const DEFAULT_USER_AGENT = "news-bot/0.1 (+ingest)";
 const DEFAULT_TIMEOUT_MS = 20_000;
-const DEFAULT_ATTEMPTS = 2;
+// A second attempt can still coincide with a transient edge timeout. Keep
+// the default bounded, but give scheduled audits the same practical retry
+// tolerance validated by the ingest lanes.
+const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MAX_AGE_HOURS = 72;
 

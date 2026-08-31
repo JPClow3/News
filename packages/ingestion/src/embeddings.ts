@@ -50,7 +50,9 @@ export function createOpenAIEmbedder(opts: OpenAIEmbedderOptions): Embedder {
     model = EMBEDDING_MODEL,
     fetchImpl = fetch,
     timeoutMs = 30_000,
-    maxAttempts: requestedMaxAttempts = 2,
+    // Keep enrichment as resilient as collection and downstream digestion;
+    // the retry count remains bounded to avoid runaway Worker latency.
+    maxAttempts: requestedMaxAttempts = 3,
   } = opts;
   if (!apiKey) throw new Error("OpenAIEmbedder: apiKey is required");
   const maxAttempts = Math.max(1, Math.floor(requestedMaxAttempts));

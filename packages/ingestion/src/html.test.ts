@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWords, extractArticleText, makeExcerpt, stripHtml } from "./html";
+import { countWords, extractArticleText, isUsableArticleText, makeExcerpt, stripHtml } from "./html";
 
 describe("stripHtml", () => {
   it("removes script and style blocks entirely", () => {
@@ -54,6 +54,18 @@ describe("extractArticleText", () => {
   it("understands publisher rich-text markers", () => {
     const html = `<main><div data-testid="rich-text"><p>${"The article paragraph ".repeat(20)}</p></div></main>`;
     expect(extractArticleText(html)).toContain("The article paragraph");
+  });
+});
+
+describe("isUsableArticleText", () => {
+  it("accepts sufficiently detailed article text", () => {
+    expect(isUsableArticleText("A reported development contains enough concrete detail to support a durable evidence snapshot and later analysis."))
+      .toBe(true);
+  });
+
+  it("rejects successful CDN challenge pages", () => {
+    expect(isUsableArticleText("Just a moment... Checking your browser before accessing this site. Enable JavaScript and cookies to continue."))
+      .toBe(false);
   });
 });
 

@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/server/db";
+import { probeDatabaseReadiness } from "@/lib/server/database-readiness";
 import { getRuntimeBindings } from "@/lib/server/runtime-env";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +17,15 @@ export async function GET() {
   const intelligence = runtime.OPENAI_API_KEY?.trim()
     ? "ok"
     : "optional_not_configured";
+  const discovery = runtime.NEWS_API_KEY?.trim()
+    ? "ok"
+    : "optional_not_configured";
   if (!DATABASE_URL) {
     return NextResponse.json(
       {
         status: "not_ready",
         service: "news",
-        checks: { database: "not_configured", snapshots, intelligence },
+        checks: { database: "not_configured", schema: "not_configured", snapshots, intelligence, discovery },
       },
       { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
@@ -34,40 +37,51 @@ export async function GET() {
       {
         status: "not_ready",
         service: "news",
-        checks: { database: "unavailable", snapshots, intelligence },
+        checks: { database: "unavailable", schema: "unavailable", snapshots, intelligence, discovery },
       },
       { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 
-  try {
-    await db.execute(sql`select 1`);
-    if (!runtime.SNAPSHOT_BUCKET) {
-      return NextResponse.json(
-        {
-          status: "not_ready",
-          service: "news",
-          checks: { database: "ok", snapshots, intelligence },
-        },
-        { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
-      );
-    }
-    return NextResponse.json(
-      {
-        status: "ready",
-        service: "news",
-        checks: { database: "ok", snapshots, intelligence },
-      },
-      { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } },
-    );
-  } catch {
+  const readiness = await probeDatabaseReadiness(db);
+  if (readiness.database !== "ok") {
     return NextResponse.json(
       {
         status: "not_ready",
         service: "news",
-        checks: { database: "error", snapshots, intelligence },
+        checks: { database: readiness.database, schema: readiness.schema, snapshots, intelligence, discovery },
       },
       { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
+
+  if (readiness.schema !== "ok") {
+    return NextResponse.json(
+      {
+        status: "not_ready",
+        service: "news",
+        checks: { database: readiness.database, schema: readiness.schema, snapshots, intelligence, discovery },
+      },
+      { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
+    );
+  }
+
+  if (!runtime.SNAPSHOT_BUCKET) {
+    return NextResponse.json(
+      {
+        status: "not_ready",
+        service: "news",
+        checks: { database: "ok", schema: "ok", snapshots, intelligence, discovery },
+      },
+      { status: 503, headers: { "Cache-Control": "no-store, max-age=0" } },
+    );
+  }
+  return NextResponse.json(
+    {
+      status: "ready",
+      service: "news",
+      checks: { database: "ok", schema: "ok", snapshots, intelligence, discovery },
+    },
+    { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } },
+  );
 }

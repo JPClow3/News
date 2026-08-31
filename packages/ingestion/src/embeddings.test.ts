@@ -60,12 +60,12 @@ describe("createOpenAIEmbedder", () => {
     });
   });
 
-  it("retries rate limits and preserves batch cardinality", async () => {
+  it("uses the three-attempt default for rate limits and preserves batch cardinality", async () => {
     let calls = 0;
     const fakeFetch: typeof fetch = async (_input, init) => {
       calls += 1;
       expect(init?.signal).toBeInstanceOf(AbortSignal);
-      if (calls === 1) {
+      if (calls < 3) {
         return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       }
       const body = JSON.parse(String(init?.body)) as { input: string[] };
@@ -79,10 +79,9 @@ describe("createOpenAIEmbedder", () => {
       apiKey: "sk-test",
       fetchImpl: fakeFetch,
       timeoutMs: 100,
-      maxAttempts: 2,
     });
     await expect(embedder.embedBatch(["one", "two"])).resolves.toEqual([[0.1, 0.2], [0.1, 0.2]]);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
   });
 });
 

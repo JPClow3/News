@@ -182,6 +182,10 @@ export const articles = pgTable(
     // topic. Uniqueness is enforced per topic below so cross-topic discovery
     // does not silently disappear after the first topic claims the URL.
     canonicalUrl: text("canonical_url").notNull(),
+    // Preserve the URL supplied by the publisher feed/API for enrichment
+    // retries. Canonical URLs are identity keys and may remove route-affecting
+    // tracking or format parameters.
+    sourceUrl: text("source_url"),
     title: text("title").notNull(),
     author: text("author"),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),

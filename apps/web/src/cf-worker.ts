@@ -66,8 +66,7 @@ const worker: ExportedHandler<Env> = {
   },
 
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(
-      (async () => {
+    const work = (async () => {
         try {
           switch (controller.cron) {
             case "*/10 * * * *":
@@ -80,6 +79,7 @@ const worker: ExportedHandler<Env> = {
               });
               const totals = results.reduce(
                 (total, result) => ({
+                  selected: total.selected + result.selected,
                   fetched: total.fetched + result.fetched,
                   inserted: total.inserted + result.inserted,
                   deduped: total.deduped + result.deduped,
@@ -87,6 +87,8 @@ const worker: ExportedHandler<Env> = {
                   backfillAttempts: total.backfillAttempts + result.backfillAttempts,
                   backfilled: total.backfilled + result.backfilled,
                   backfillFailures: total.backfillFailures + result.backfillFailures,
+                  newsApiConfigured: total.newsApiConfigured + result.newsApiConfigured,
+                  newsApiSkipped: total.newsApiSkipped + result.newsApiSkipped,
                   newsApiFetched: total.newsApiFetched + result.newsApiFetched,
                   newsApiNotModified: total.newsApiNotModified + result.newsApiNotModified,
                   newsApiFailures: total.newsApiFailures + result.newsApiFailures,
@@ -107,6 +109,7 @@ const worker: ExportedHandler<Env> = {
                   partialTopics: total.partialTopics + (result.status === "partial" ? 1 : 0),
                 }),
                 {
+                  selected: 0,
                   fetched: 0,
                   inserted: 0,
                   deduped: 0,
@@ -114,6 +117,8 @@ const worker: ExportedHandler<Env> = {
                   backfillAttempts: 0,
                   backfilled: 0,
                   backfillFailures: 0,
+                  newsApiConfigured: 0,
+                  newsApiSkipped: 0,
                   newsApiFetched: 0,
                   newsApiNotModified: 0,
                   newsApiFailures: 0,
@@ -148,8 +153,11 @@ const worker: ExportedHandler<Env> = {
                   totals,
                 }),
               );
+              if (totals.failedTopics > 0) {
+                throw new Error(`Ingest failed for ${totals.failedTopics} topic(s)`);
+              }
               break;
-          }
+            }
             case "7 * * * *": {
               const results = await runIntelligence(
                 {
@@ -159,6 +167,9 @@ const worker: ExportedHandler<Env> = {
                 "cluster",
               );
               logIntelligenceResults("cluster", controller.cron, results);
+              if (results.some((result) => result.status === "failed")) {
+                throw new Error("Cluster stage failed for one or more topics");
+              }
               break;
             }
             case "17 * * * *": {
@@ -172,6 +183,9 @@ const worker: ExportedHandler<Env> = {
                 "analyze",
               );
               logIntelligenceResults("analysis", controller.cron, results);
+              if (results.some((result) => result.status === "failed")) {
+                throw new Error("Analysis stage failed for one or more topics");
+              }
               break;
             }
             case "33 * * * *": {
@@ -185,6 +199,9 @@ const worker: ExportedHandler<Env> = {
                 "brief",
               );
               logIntelligenceResults("briefing", controller.cron, results);
+              if (results.some((result) => result.status === "failed")) {
+                throw new Error("Briefing stage failed for one or more topics");
+              }
               break;
             }
             default:
@@ -203,9 +220,15 @@ const worker: ExportedHandler<Env> = {
             cron: controller.cron,
             error: err instanceof Error ? err.message : String(err),
           }));
+          // Keep the structured log for diagnosis, but do not acknowledge a
+          // configuration or orchestration failure as a successful cron run.
+          // Cloudflare can then surface the invocation failure to monitors;
+          // durable per-topic run ledgers remain the source of detail.
+          throw err;
         }
-      })(),
-    );
+      })();
+    ctx.waitUntil(work);
+    await work;
   },
 };
 
