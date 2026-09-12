@@ -8,7 +8,14 @@
  */
 import { and, desc, eq, gt, gte, inArray, isNull } from "drizzle-orm";
 import { analyzeArticle, createOpenAIAnalysisProvider } from "@news/analysis";
-import { framingLabel, languageFindingsSchema, qualityChecklistSchema, type SourceKind } from "@news/core";
+import {
+  canShowCoverageSplit,
+  computeCoverageSplit,
+  framingLabel,
+  languageFindingsSchema,
+  qualityChecklistSchema,
+  type SourceKind,
+} from "@news/core";
 import { clusterArticles } from "@news/clustering";
 import {
   createOpenAIBriefingProvider,
@@ -82,33 +89,33 @@ function parseEmbedding(value: unknown): number[] | null {
   return embedding.every((component) => Number.isFinite(component)) ? embedding : null;
 }
 
-function coverageForArticles(
-  articles: Array<{ baselineLean: number | null; framingScore?: number | null; framingConfidence?: number | null; dedupeOf?: string | null }>,
+export function coverageForClusterArticles(
+  articles: Array<{
+    baselineLean?: number | null;
+    framingScore?: number | null;
+    framingConfidence?: number | null;
+    dedupeOf?: string | null;
+  }>,
 ): { left: number; center: number; right: number } | null {
-  const counts = { left: 0, center: 0, right: 0 };
-  let known = 0;
-  for (const article of articles) {
-    if (article.dedupeOf) continue;
-    const baseline = article.baselineLean;
-    const score = article.framingScore;
-    const confidence = article.framingConfidence;
-    const effectiveLean = baseline === null && score == null
-      ? null
-      : baseline === null
-        ? score
-        : score == null || confidence == null
-          ? baseline
-          : baseline * 0.4 + score * 0.6;
-    if (effectiveLean == null || !Number.isFinite(effectiveLean)) continue;
-    known += 1;
-    if (effectiveLean < -10) counts.left += 1;
-    else if (effectiveLean > 10) counts.right += 1;
-    else counts.center += 1;
+  const independent = articles.filter((a) => !a.dedupeOf);
+  // docs/bias-scoring.md: Requires >= 5 analyzed/baselined articles before displaying; below that, show source count only.
+  const validCount = independent.filter(
+    (a) =>
+      (a.framingScore != null && Number.isFinite(a.framingScore)) ||
+      (a.baselineLean != null && Number.isFinite(a.baselineLean)),
+  ).length;
+
+  if (!canShowCoverageSplit(validCount)) {
+    return null;
   }
-  if (known === 0) return null;
-  const left = Math.round((counts.left * 100) / known);
-  const right = Math.round((counts.right * 100) / known);
-  return { left, center: 100 - left - right, right };
+
+  return computeCoverageSplit(
+    independent.map((a) => ({
+      articleScore: a.framingScore,
+      baseline: a.baselineLean,
+      framingConfidence: a.framingConfidence,
+    })),
+  );
 }
 
 function createSnapshotReader(bucket: unknown): SnapshotStore | null {
@@ -521,7 +528,7 @@ async function clusterTopic(
     const secondary = overlaps.slice(1).map(({ event }) => event.id);
     const eventTitle = members[0]?.title ?? topic.displayName;
     const independentMembers = members.filter((article) => !article.dedupeOf);
-    const coverage = coverageForArticles(
+    const coverage = coverageForClusterArticles(
       independentMembers.map((article) => ({
         baselineLean: article.baselineLean,
         framingScore: latestAnalysisByArticle.get(article.id)?.framingScore,

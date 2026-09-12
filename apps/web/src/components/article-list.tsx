@@ -22,7 +22,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { useUserStore } from "@/lib/user-store";
 import { cn, relativeTime } from "@/lib/utils";
-import { framingLabel } from "@news/core";
+import { effectiveLean, framingLabel } from "@news/core";
 import { getPublicationVisual } from "@/lib/visual-assets";
 
 function SpectrumBadge({
@@ -89,19 +89,26 @@ export function ArticleList({
 
     // Search query
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       const matchTitle = article.title.toLowerCase().includes(q);
       const matchOutlet = article.outletName.toLowerCase().includes(q);
       const matchSnippet = article.snippet?.toLowerCase().includes(q);
       if (!matchTitle && !matchOutlet && !matchSnippet) return false;
     }
 
-    // Political lean filter
-    if (leanFilter !== "all" && (article.baselineKnown === false || article.baselineScore === null)) return false;
-    if (article.baselineScore === null) return true;
-    if (leanFilter === "left" && article.baselineScore >= -12) return false;
-    if (leanFilter === "right" && article.baselineScore <= 12) return false;
-    if (leanFilter === "center" && (article.baselineScore < -12 || article.baselineScore > 12)) return false;
+    // Political lean filter: prioritize article-level framing score when analyzed,
+    // otherwise fall back to outlet baseline prior.
+    if (leanFilter !== "all") {
+      const score = effectiveLean(
+        article.analysis?.framingScore,
+        article.baselineScore,
+        article.analysis?.framingConfidence,
+      );
+      if (score === null) return false;
+      if (leanFilter === "left" && score >= -12) return false;
+      if (leanFilter === "right" && score <= 12) return false;
+      if (leanFilter === "center" && (score < -12 || score > 12)) return false;
+    }
 
     // Analysis only filter
     if (analysisOnly && !article.analysis) return false;
@@ -112,24 +119,24 @@ export function ArticleList({
   return (
     <div id="article-reports" className="scroll-mt-24 space-y-4">
       {/* Controls Bar: Search, Filters & View Mode */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="ledger-sheet flex flex-col gap-3.5 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 shadow-[var(--shadow)] xl:flex-row xl:flex-wrap xl:items-center xl:justify-between sm:p-4.5">
         {/* Search Input */}
         <div className="relative min-w-0 flex-1">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted)]" />
+          <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--accent)]" />
           <input
             type="text"
             aria-label="Search reports"
             placeholder="Search reports…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-10 w-full rounded-md border border-[var(--border-strong)] bg-[var(--background)] pl-9 pr-8 text-xs text-[var(--foreground)] placeholder-[var(--muted)] transition-colors focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--background)] pl-10 pr-9 text-xs text-[var(--foreground)] placeholder-[var(--muted)] transition-all focus:border-[var(--accent)] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
           {searchQuery && (
             <button
               type="button"
               aria-label="Clear article search"
               onClick={() => setSearchQuery("")}
-              className="absolute right-1 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+              className="absolute right-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
             >
               <X className="size-3.5" />
             </button>
@@ -137,7 +144,7 @@ export function ArticleList({
         </div>
 
         {/* Filter Pills & View Toggle */}
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 sm:justify-end">
           {/* Political Lean Chips */}
           <div className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-1 text-xs">
             <button
@@ -145,8 +152,8 @@ export function ArticleList({
               aria-pressed={leanFilter === "all"}
               onClick={() => setLeanFilter("all")}
               className={cn(
-                "min-h-8 rounded-md px-2 font-medium transition-colors",
-                leanFilter === "all" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
+                "min-h-10 rounded-md px-2.5 font-mono text-[11px] font-semibold transition-all",
+                leanFilter === "all" ? "bg-[var(--card)] text-[var(--foreground)] shadow-xs" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               All
@@ -156,7 +163,7 @@ export function ArticleList({
               aria-pressed={leanFilter === "left"}
               onClick={() => setLeanFilter("left")}
               className={cn(
-                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                "min-h-10 rounded-md px-2.5 font-mono text-[11px] font-semibold transition-all",
                 leanFilter === "left" ? "bg-[var(--surface-left)] text-[var(--left-color)]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
@@ -167,7 +174,7 @@ export function ArticleList({
               aria-pressed={leanFilter === "center"}
               onClick={() => setLeanFilter("center")}
               className={cn(
-                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                "min-h-10 rounded-md px-2.5 font-mono text-[11px] font-semibold transition-all",
                 leanFilter === "center" ? "bg-[var(--surface-center)] text-[var(--center-color)]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
@@ -178,7 +185,7 @@ export function ArticleList({
               aria-pressed={leanFilter === "right"}
               onClick={() => setLeanFilter("right")}
               className={cn(
-                "min-h-8 rounded-md px-2 font-medium transition-colors",
+                "min-h-10 rounded-md px-2.5 font-mono text-[11px] font-semibold transition-all",
                 leanFilter === "right" ? "bg-[var(--surface-right)] text-[var(--right-color)]" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
@@ -192,28 +199,26 @@ export function ArticleList({
             aria-pressed={analysisOnly}
             onClick={() => setAnalysisOnly(!analysisOnly)}
             className={cn(
-              "flex min-h-10 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors",
+              "flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-all",
               analysisOnly
-                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                : "border-[var(--card-border)] text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]",
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] font-semibold shadow-xs"
+                : "border-[var(--card-border)] bg-[var(--card)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--foreground)]",
             )}
           >
-            <FileSearch className="size-3" />
-            <span>With analysis</span>
+            <FileSearch className="size-3.5 text-[var(--accent)]" />
+            <span className="font-mono text-[11px]">With analysis</span>
           </button>
 
           {/* View Mode Toggle */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-1">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-1">
             <button
               type="button"
               onClick={() => setViewMode("grid")}
               aria-label="Grid view"
               aria-pressed={viewMode === "grid"}
               className={cn(
-                // Use a one-pixel cushion so browser subpixel rounding cannot
-                // put this touch target just below the 36px minimum.
                 "inline-flex h-[37px] w-[37px] shrink-0 items-center justify-center rounded-md transition-colors",
-                viewMode === "grid" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
+                viewMode === "grid" ? "bg-[var(--card)] text-[var(--foreground)] shadow-xs" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               <Grid3X3 className="size-3.5" />
@@ -225,7 +230,7 @@ export function ArticleList({
               aria-pressed={viewMode === "list"}
               className={cn(
                 "inline-flex h-[37px] w-[37px] shrink-0 items-center justify-center rounded-md transition-colors",
-                viewMode === "list" ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]",
+                viewMode === "list" ? "bg-[var(--card)] text-[var(--foreground)] shadow-xs" : "text-[var(--muted)] hover:text-[var(--foreground)]",
               )}
             >
               <List className="size-3.5" />
@@ -272,9 +277,9 @@ export function ArticleList({
       {filteredArticles.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card)] p-12 text-center">
           <Filter className="mx-auto size-8 text-[var(--muted)] opacity-50 mb-3" />
-          <p className="text-sm font-medium text-[var(--foreground)]">No articles match your filters</p>
-          <p className="mt-1 text-xs text-[var(--muted)]">Try relaxing your search terms or lean filter.</p>
-          <Button
+          <p className="text-sm font-medium text-[var(--foreground)]">{articles.length === 0 ? "No reports yet" : "No articles match your filters"}</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">{articles.length === 0 ? "Reports will appear here when reporting is available for this topic." : "Try relaxing your search terms or lean filter."}</p>
+          {articles.length > 0 && <Button
             variant="outline"
             size="sm"
             onClick={() => {
@@ -286,7 +291,7 @@ export function ArticleList({
             className="mt-4"
           >
             Reset all filters
-          </Button>
+          </Button>}
         </div>
       ) : viewMode === "grid" ? (
         <div className="grid gap-3.5 sm:grid-cols-2">
@@ -307,12 +312,12 @@ export function ArticleList({
                   damping: 24,
                 }}
               >
-                <SpotlightCard className="h-full flex flex-col justify-between p-4">
+                <SpotlightCard className="h-full flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 sm:p-5">
                   <div>
                     {/* Header: Outlet badge, Published time, Bookmark */}
-                    <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
-                      <div className="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-auto">
-                        <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded-md border border-[var(--card-border)] bg-[var(--background)]">
+                    <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
+                      <div className="flex min-w-0 flex-1 basis-full items-center gap-2.5 sm:basis-auto">
+                        <div className="relative h-8 w-16 shrink-0 overflow-hidden rounded border border-[var(--card-border)] bg-[var(--background)]">
                           <Image
                             src={getPublicationVisual(article.outletDomain).src}
                             alt={getPublicationVisual(article.outletDomain).alt}
@@ -321,25 +326,25 @@ export function ArticleList({
                             className="object-cover"
                           />
                         </div>
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--accent-deep)]">
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent-deep)]">
                           {article.outletName}
                         </span>
                         <span
                           className={cn(
-                            "rounded px-1.5 py-0.2 text-[10px] font-medium",
+                            "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase",
                             displayScore < -12
-                              ? "bg-[var(--surface-left)] text-[var(--left-color)]"
+                              ? "border border-[#cfe0ea] bg-[var(--surface-left)] text-[var(--left-color)]"
                               : displayScore > 12
-                                ? "bg-[var(--surface-right)] text-[var(--right-color)]"
-                                : "bg-[var(--surface-center)] text-[var(--center-color)]",
+                                ? "border border-[#efd3ce] bg-[var(--surface-right)] text-[var(--right-color)]"
+                                : "border border-[#e0dad2] bg-[var(--surface-center)] text-[var(--center-color)]",
                           )}
                         >
                           <SpectrumBadge score={article.baselineScore} style={spectrumStyle} />
                         </span>
                       </div>
 
-                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                        <span suppressHydrationWarning className="text-[11px] tabular-nums text-[var(--muted)]">
+                      <div className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
+                        <span suppressHydrationWarning className="tabular-nums">
                           {relativeTime(article.publishedAt)}
                         </span>
                         <button
@@ -349,7 +354,7 @@ export function ArticleList({
                             toggleSaveArticle(article.id);
                           }}
                           aria-label={isSaved ? "Remove from saved articles" : "Save article for offline reading"}
-                          className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                          className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                         >
                           {isSaved ? (
                             <BookmarkCheck className="size-3.5 text-[var(--success)]" />
@@ -364,7 +369,7 @@ export function ArticleList({
                     <button
                       type="button"
                       onClick={() => article.analysis && setSelected(article)}
-                      className="mt-2.5 w-full text-left font-medium leading-snug text-[var(--foreground)] hover:text-[var(--accent)] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded"
+                      className="mt-3 w-full text-left font-serif text-[15px] font-bold leading-snug text-[var(--foreground)] transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded"
                     >
                       {article.title}
                     </button>
@@ -378,40 +383,42 @@ export function ArticleList({
                   </div>
 
                   {/* Footer: Metadata & Analysis Button */}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)] pt-3">
-                    <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-[var(--muted)]">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)]/70 pt-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
                       {article.author && (
-                        <span className="truncate max-w-[110px]">{article.author}</span>
+                        <span className="truncate max-w-[120px]">{article.author}</span>
                       )}
                       {article.readTime && <span>· {article.readTime}</span>}
                     </div>
 
-                    {article.analysis ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setSelected(article)}
-                        className="h-7 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
+                    <div className="flex items-center gap-1.5">
+                      {article.analysis ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelected(article)}
+                          className="h-8 gap-1.5 rounded-lg px-2.5 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
+                        >
+                          <FileSearch className="size-3.5 text-[var(--accent)]" />
+                          <span className="font-mono text-[11px]">Read analysis</span>
+                          <ArrowUpRight className="size-3" />
+                        </Button>
+                      ) : (
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          Analysis pending
+                        </Badge>
+                      )}
+                      <a
+                        href={article.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        onClick={(event) => event.stopPropagation()}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
                       >
-                        <FileSearch className="size-3" />
-                        <span>Read analysis</span>
-                        <ArrowUpRight className="size-3" />
-                      </Button>
-                    ) : (
-                      <Badge variant="outline" className="text-[10px]">
-                        Analysis pending
-                      </Badge>
-                    )}
-                    <a
-                      href={article.url}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      onClick={(event) => event.stopPropagation()}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
-                    >
-                      <span>Read original</span>
-                      <ArrowUpRight className="size-3" aria-hidden />
-                    </a>
+                        <span className="font-mono text-[11px]">Read original</span>
+                        <ArrowUpRight className="size-3" aria-hidden />
+                      </a>
+                    </div>
                   </div>
                 </SpotlightCard>
               </motion.div>
@@ -420,7 +427,7 @@ export function ArticleList({
         </div>
       ) : (
         /* Compact List View */
-        <div className="divide-y divide-[var(--card-border)] rounded-2xl border border-[var(--card-border)] bg-[var(--card)]">
+        <div className="ledger-sheet divide-y divide-[var(--card-border)] rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-[var(--shadow)]">
           {filteredArticles.map((article) => {
             const isSaved = savedArticleIds.includes(article.id);
             const displayScore = article.baselineScore ?? 0;
@@ -429,26 +436,26 @@ export function ArticleList({
             return (
               <div
                 key={article.id}
-                className="group flex flex-col gap-2 p-4 transition-colors hover:bg-[var(--accent-soft)]/45 sm:flex-row sm:items-center sm:justify-between"
+                className="group flex flex-col gap-3 p-4 transition-colors hover:bg-[var(--accent-soft)]/35 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between sm:p-4.5"
               >
-                <div className="grid min-w-0 flex-1 grid-cols-[5rem_minmax(0,1fr)] items-start gap-3 sm:flex">
-                  <div className="relative mt-0.5 h-10 w-20 shrink-0 overflow-hidden rounded-md border border-[var(--card-border)] bg-[var(--background)] sm:h-14 sm:w-28">
+                <div className="grid min-w-0 flex-1 grid-cols-[5rem_minmax(0,1fr)] items-start gap-3.5 sm:flex sm:items-center">
+                  <div className="relative mt-0.5 h-11 w-20 shrink-0 overflow-hidden rounded border border-[var(--card-border)] bg-[var(--background)] sm:h-12 sm:w-24">
                     <Image
                       src={publicationVisual.src}
                       alt={publicationVisual.alt}
                       fill
-                      sizes="112px"
+                      sizes="96px"
                       className="object-cover"
                     />
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold text-[var(--accent)]">{article.outletName}</span>
-                      <span className="text-[var(--muted)]">·</span>
-                      <span suppressHydrationWarning className="text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
+                      <span className="font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-deep)]">{article.outletName}</span>
+                      <span className="text-[var(--card-border)]">·</span>
+                      <span suppressHydrationWarning className="font-mono text-[11px] text-[var(--muted)] tabular-nums">{relativeTime(article.publishedAt)}</span>
                       <span
                         className={cn(
-                          "rounded px-1.5 py-0.2 text-[10px] font-medium",
+                          "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase",
                           displayScore < -12
                             ? "bg-[var(--surface-left)] text-[var(--left-color)]"
                             : displayScore > 12
@@ -462,14 +469,14 @@ export function ArticleList({
                     <button
                       type="button"
                       onClick={() => article.analysis && setSelected(article)}
-                      className="mt-1 block text-left text-sm font-medium text-[var(--foreground)] transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--card)]"
+                      className="mt-1 block text-left font-serif text-[15px] font-bold text-[var(--foreground)] transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {article.title}
                     </button>
                   </div>
                 </div>
 
-                <div className="flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto">
+                <div className="flex w-full shrink-0 items-center justify-end gap-2.5 sm:w-auto">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -486,13 +493,13 @@ export function ArticleList({
                       variant="ghost"
                       size="sm"
                       onClick={() => setSelected(article)}
-                      className="h-8 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
+                      className="h-9 gap-1.5 rounded-lg px-2.5 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
                     >
-                      <FileSearch className="size-3" />
-                      <span>Read analysis</span>
+                      <FileSearch className="size-3.5 text-[var(--accent)]" />
+                      <span className="font-mono text-[11px]">Read analysis</span>
                     </Button>
                   ) : (
-                    <Badge variant="outline" className="text-xs">
+                    <Badge variant="outline" className="font-mono text-xs">
                       Pending
                     </Badge>
                   )}
@@ -501,7 +508,7 @@ export function ArticleList({
                     target="_blank"
                     rel="noreferrer noopener"
                     onClick={(event) => event.stopPropagation()}
-                    className="inline-flex size-10 items-center justify-center rounded-lg text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
+                    className="inline-flex size-10 items-center justify-center rounded-lg border border-[var(--card-border)] text-[var(--accent-deep)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
                     aria-label={`Read original article: ${article.title}`}
                     title="Read original article"
                   >

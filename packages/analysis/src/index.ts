@@ -1,4 +1,4 @@
-import { analysisSchema, type Analysis } from "@news/core";
+import { analysisSchema, computeQualityGrade, type Analysis } from "@news/core";
 
 export type AnalysisProvider = (input: {
   articleId: string;
@@ -26,7 +26,17 @@ export function validateAnalysis(payload: unknown): Analysis {
   if (!parsed.success) {
     throw new Error(`Invalid article analysis payload: ${parsed.error.message}`);
   }
-  return parsed.data;
+  const data = parsed.data;
+  // Reconcile and ground the overall quality grade in checklist outcomes
+  // so that model hallucinations cannot contradict itemized checklist findings.
+  const computedGrade = computeQualityGrade(data.qualityChecklist.items);
+  return {
+    ...data,
+    qualityChecklist: {
+      ...data.qualityChecklist,
+      grade: computedGrade,
+    },
+  };
 }
 
 export async function analyzeArticle(
@@ -227,7 +237,9 @@ export function createOpenAIAnalysisProvider(
             content: [
               "You analyze news framing and source quality, not truth or political correctness.",
               "Return only valid JSON with keys: framingScore, framingConfidence, languageFindings, qualityChecklist, framingProse, comparisonProse.",
-              "framingScore is -100..100; confidence is 0..100. Keep prose grounded in the supplied article.",
+              "framingScore is an integer in -100..100 calibrated against standard media spectrums: Far Left (<= -60), Left (-59..-35), Lean Left (-34..-13), Center / Neutral (-12..12), Lean Right (13..34), Right (35..59), Far Right (>= 60). Framing confidence is 0..100.",
+              "qualityChecklist must contain an array of items evaluating: named sources (with attribution), primary document/data citations, representation of multiple perspectives, transparent context for anonymous sources, and absence of unverified assertions presented as fact. Each item must have id, status ('pass' | 'caution' | 'fail'), and explanatory text. grade is 'high' | 'medium' | 'low'.",
+              "Keep prose grounded in the supplied article.",
               "Only write comparisonProse when peer comparison evidence is supplied; otherwise return null.",
               "When peer comparison evidence is supplied, describe concrete differences in emphasis, sourcing, or language and name the compared outlets; return null only when the supplied peer evidence is insufficient.",
               "Use source provenance metadata to qualify the source's role; first-party, research, government, and wire sources are not interchangeable with independent publisher corroboration.",

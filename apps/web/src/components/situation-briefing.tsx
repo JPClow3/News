@@ -108,9 +108,9 @@ export function SituationBriefing({
     <div className="space-y-4">
       {topic.historical && topic.historical.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-1 text-xs">
-            <span className="flex items-center gap-1 px-2 font-medium text-[var(--muted)]">
-              <Calendar className="size-3" aria-hidden />
+          <div className="flex items-center gap-1 overflow-x-auto rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-1 text-xs">
+            <span className="flex items-center gap-1.5 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <Calendar className="size-3 text-[var(--accent)]" aria-hidden />
               Archive
             </span>
             {topic.historical.map((history, index) => (
@@ -118,9 +118,10 @@ export function SituationBriefing({
                 key={history.date}
                 type="button"
                 onClick={() => setSelectedHistoryIndex(index)}
-                className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                aria-pressed={selectedHistoryIndex === index}
+                className={`min-h-10 shrink-0 rounded-md px-2.5 py-1 text-xs transition-all ${
                   selectedHistoryIndex === index
-                    ? "bg-[var(--accent-deep)] text-white"
+                    ? "bg-[var(--accent-deep)] text-white font-semibold shadow-xs"
                     : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 }`}
               >
@@ -133,81 +134,100 @@ export function SituationBriefing({
             variant="outline"
             size="sm"
             onClick={handleCopySummary}
-            className="h-8 gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+            className="h-8 gap-1.5 rounded-lg border-[var(--card-border)] text-xs text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--foreground)]"
           >
             {copied ? (
               <>
                 <Check className="size-3.5 text-[var(--success)]" />
-                <span className="text-[var(--success)]">Copied</span>
+                <span className="text-[var(--success)] font-medium">Copied</span>
               </>
             ) : copyError ? (
               <>
                 <AlertCircle className="size-3.5 text-[var(--danger)]" />
-                <span className="text-[var(--danger)]">Copy unavailable</span>
+                <span className="text-[var(--danger)] font-medium">Copy unavailable</span>
               </>
             ) : (
               <>
                 <Share2 className="size-3.5" />
-                <span>Share summary</span>
+                <span className="font-medium">Share summary</span>
               </>
             )}
           </Button>
         </div>
       )}
 
-      <div className="relative overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-5 shadow-[var(--shadow)] sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="ledger-sheet relative overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-[var(--shadow)] sm:p-8">
+        {/* Ledger Section Folio Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--card-border)]/80 pb-3">
           <div className="flex items-center gap-2">
             <span className="size-2 rounded-full bg-[var(--accent)]" aria-hidden />
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--accent-deep)]">
               Today&apos;s situation
             </h2>
             {selectedHistoryIndex > 0 && (
-              <span className="rounded-full border border-[var(--card-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+              <span className="ledger-stamp border border-[var(--card-border)] bg-[var(--background)] text-[var(--muted)]">
                 {activeBriefing.date}
               </span>
             )}
           </div>
-          <span className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-            <Clock className="size-3" aria-hidden />
+          <span className="flex items-center gap-1.5 font-mono text-xs text-[var(--muted)]">
+            <Clock className="size-3 text-[var(--accent)]" aria-hidden />
             Updated {topic.provenance.lastUpdated}
           </span>
         </div>
 
-        <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_230px] lg:gap-8">
+        {/* Lead Editorial & Telemetry Marginalia Grid */}
+        <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_220px] xl:gap-6">
           <div className="min-w-0">
-            <h3 className="max-w-3xl font-serif text-2xl font-semibold leading-tight tracking-[-0.035em] text-[var(--foreground)] sm:text-[2rem]">
+            <h3 className="max-w-3xl font-serif text-2xl font-bold leading-snug tracking-[-0.03em] text-[var(--foreground)] sm:text-[2.1rem]">
               {briefingTitle(topic, selectedHistoryIndex)}
             </h3>
-            <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--foreground)]/85">
+            <div className="mt-4 max-w-3xl text-sm leading-[1.8] text-[var(--foreground)]/90">
               {renderBriefingExcerpt(activeBriefing.situationMd)}
-            </p>
+            </div>
           </div>
 
-          <div className="border-t border-[var(--card-border)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-            <p className="inline-flex items-center gap-1.5 rounded-md border border-[#ead9bf] bg-[var(--surface-warning)] px-2.5 py-1 text-xs font-semibold text-[var(--warning)]">
-              {topic.provenance.confidenceLabel ?? "Confidence: moderate"}
-              <Info className="size-3" aria-hidden />
-            </p>
-            <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
-              Built from {topic.provenance.reportsAvailable ?? topic.provenance.articlesAnalyzed} reports across {topic.provenance.outletsScanned} outlets. The picture is still developing.
-            </p>
+          {/* Telemetry Marginalia Sidebar */}
+          <div className="flex flex-col justify-between rounded-lg border border-[var(--card-border)] bg-[var(--background)]/70 p-4">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted)]">
+                  EVIDENCE SIGNAL
+                </span>
+                <Info className="size-3 text-[var(--accent)]" aria-hidden />
+              </div>
+
+              <div className="mt-2">
+                <span className="inline-flex items-center gap-1.5 rounded border border-[#ead9bf] bg-[var(--surface-warning)] px-2 py-1 font-mono text-[11px] font-bold text-[var(--warning)] uppercase">
+                  {topic.provenance.confidenceLabel ?? "Confidence: moderate"}
+                </span>
+              </div>
+
+              <p className="mt-3 font-mono text-[11px] leading-relaxed text-[var(--muted)]">
+                Synthesized from <span className="font-semibold text-[var(--foreground)]">{topic.provenance.reportsAvailable ?? topic.provenance.articlesAnalyzed} reports</span> across <span className="font-semibold text-[var(--foreground)]">{topic.provenance.outletsScanned} outlets</span>.
+              </p>
+            </div>
+
+            <div className="mt-4 border-t border-[var(--card-border)] pt-3 font-mono text-[10px] text-[var(--muted)]">
+              <span>MODEL: {topic.provenance.model}</span>
+            </div>
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--card-border)] pt-4 text-xs">
+        {/* Evidence Link Actions */}
+        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[var(--card-border)] pt-4 text-xs">
           <button
             type="button"
             onClick={() => setShowWhy((visible) => !visible)}
             aria-expanded={showWhy}
-            className="inline-flex items-center gap-1 font-semibold text-[var(--accent-deep)] underline decoration-[var(--accent)]/35 underline-offset-4 hover:text-[var(--foreground)]"
+            className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-deep)] underline decoration-[var(--accent)]/40 underline-offset-4 transition-colors hover:text-[var(--foreground)]"
           >
-            Why this changed
+            <span>Why this changed</span>
             <Info className="size-3" aria-hidden />
           </button>
           <a
             href="#article-reports"
-            className="font-semibold text-[var(--accent-deep)] underline decoration-[var(--accent)]/35 underline-offset-4 hover:text-[var(--foreground)]"
+            className="font-semibold text-[var(--accent-deep)] underline decoration-[var(--accent)]/40 underline-offset-4 transition-colors hover:text-[var(--foreground)]"
           >
             See supporting reports
           </a>
@@ -216,12 +236,16 @@ export function SituationBriefing({
         {showWhy && (
           <div
             role="status"
-            className="mt-4 rounded-xl border border-[#c7e3e8] bg-[var(--accent-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--accent-deep)]"
+            className="mt-4 rounded-lg border border-[#c7e3e8] bg-[var(--accent-soft)] p-4 text-xs leading-relaxed text-[var(--accent-deep)]"
           >
-            This briefing weighs the newest event clusters and directional changes against the previous update. Confidence stays moderate while reports are still arriving and the underlying claims are being independently checked.
+            <span className="font-mono font-bold uppercase tracking-wider block mb-1">
+              EDITORIAL PROVENANCE &amp; REASONING:
+            </span>
+            Compare the changes below with their supporting reports. Confidence reflects the available analysis; it is not a guarantee that every claim is correct. Where analysis is pending, open the original reporting for context.
           </div>
         )}
 
+        {/* Change Summary (Ledger Delta Registry) */}
         <div className="mt-6">
           <ChangeSummary deltas={topic.deltas} articles={articles} />
         </div>
@@ -231,6 +255,7 @@ export function SituationBriefing({
         <AudioBriefingPlayer
           durationSeconds={topic.audioBriefing.durationSeconds}
           transcript={topic.audioBriefing.transcript}
+          audioUrl={topic.audioBriefing.audioUrl}
           topicName={topic.displayName}
           autoPlay={autoPlayAudio}
         />

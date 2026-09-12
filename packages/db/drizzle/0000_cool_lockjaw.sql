@@ -1,3 +1,7 @@
+-- Extensions must exist before tables that use them (fresh databases apply
+-- this first migration before 0001, so it cannot rely on later migrations).
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";--> statement-breakpoint
+CREATE EXTENSION IF NOT EXISTS "vector";--> statement-breakpoint
 CREATE TYPE "public"."analysis_status" AS ENUM('ok', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."delta_direction" AS ENUM('up', 'down', 'flat', 'new');--> statement-breakpoint
 CREATE TYPE "public"."topic_status" AS ENUM('active', 'paused');--> statement-breakpoint

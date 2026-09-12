@@ -8,7 +8,7 @@ test.describe("Signal Ledger UI & UX", () => {
     await expect(page.getByRole("heading", { name: /Russia–Ukraine War/ })).toBeVisible();
     await expect(page.getByText("Today's situation")).toBeVisible();
     await expect(page.getByText("Audio briefing")).toBeVisible();
-    await expect(page.getByText("60-second briefing")).toBeVisible();
+    await expect(page.getByText("Audio is not available yet. Read the briefing transcript below.")).toBeVisible();
 
     // 2. Deltas List
     await expect(page.getByText("Russian drone activity increased")).toBeVisible();

@@ -24,6 +24,22 @@ describe("analysis contract", () => {
     expect(() => validateAnalysis({ ...valid, framingScore: 1000 })).toThrow("Invalid article analysis payload");
   });
 
+  it("reconciles qualityChecklist.grade deterministically from checklist items", () => {
+    // Model claimed "high", but unverified claims failed
+    const withFails = {
+      ...valid,
+      qualityChecklist: {
+        grade: "high" as const,
+        items: [
+          { id: "sources", status: "pass" as const, text: "Named sources" },
+          { id: "unverified_claims", status: "fail" as const, text: "Unverified claims presented as fact" },
+        ],
+      },
+    };
+    const validated = validateAnalysis(withFails);
+    expect(validated.qualityChecklist.grade).toBe("medium");
+  });
+
   it("pins version and provenance onto provider output", async () => {
     const result = await analyzeArticle(
       { articleId: valid.articleId, articleText: "text", version: 2, modelId: "model-v2", promptVersion: "prompt-v2" },

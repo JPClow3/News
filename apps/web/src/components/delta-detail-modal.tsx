@@ -4,7 +4,6 @@ import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, ShieldCheck, CirclePlus, X } from "lucide-react";
 import type { RichDelta, MockArticle } from "@/lib/mock-data";
-import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { relativeTime } from "@/lib/utils";
 
@@ -42,30 +41,33 @@ export function DeltaDetailModal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,580px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-2xl focus:outline-none">
-          <div className="flex items-start justify-between gap-4">
+        <Dialog.Content className="ledger-sheet fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,580px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-2xl focus:outline-none sm:p-7">
+          <div className="flex items-start justify-between gap-4 border-b border-[var(--card-border)] pb-4">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold ${badgeStyle.className}`}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeStyle.className}`}
                 >
-                  <badgeStyle.Icon className="size-3.5" aria-hidden />
+                  <badgeStyle.Icon className="size-3" aria-hidden />
                   <span>{badgeStyle.label}</span>
                 </span>
-                <Badge variant="outline">{delta.category || "Development"}</Badge>
+                <span className="ledger-stamp border border-[var(--card-border)] bg-[var(--background)] text-[var(--muted)]">
+                  {delta.category || "Development"}
+                </span>
                 {delta.impact && (
-                  <span className="text-xs text-[var(--muted)]">
-                    Impact: <span className="text-[var(--foreground)] font-medium">{delta.impact}</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">
+                    IMPACT: <span className="font-semibold text-[var(--foreground)]">{delta.impact}</span>
                   </span>
                 )}
               </div>
-              <Dialog.Title className="mt-2.5 text-lg font-semibold leading-snug">
+              <Dialog.Title className="mt-2.5 font-serif text-xl font-bold leading-snug text-[var(--foreground)]">
                 {delta.statement}
               </Dialog.Title>
+              <Dialog.Description className="sr-only">Context and supporting reports for this change.</Dialog.Description>
             </div>
             <Dialog.Close asChild>
               <button
-                className="rounded-md p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 aria-label="Close"
               >
                 <X className="size-4" />
@@ -75,84 +77,86 @@ export function DeltaDetailModal({
 
           <div className="mt-5 space-y-4">
             {delta.details && (
-              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-4 text-sm leading-relaxed text-[var(--foreground)]/90">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
-                  Analysis & Context
+              <div className="rounded-lg border border-[var(--card-border)] bg-[var(--background)]/70 p-4 text-xs leading-relaxed text-[var(--foreground)]/90">
+                <h4 className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] mb-1.5">
+                  EDITORIAL ANALYSIS &amp; CONTEXT
                 </h4>
-                <p>{delta.details}</p>
+                <p className="text-sm leading-relaxed text-[var(--foreground)]/85">{delta.details}</p>
               </div>
             )}
 
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)] mb-3">
-                Supporting Citations & Evidence ({supportingArticles.length})
+              <h4 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] mb-3">
+                Supporting Citations &amp; Evidence ({supportingArticles.length})
               </h4>
               <div className="space-y-2.5">
                 {supportingArticles.length > 0 ? (
                   supportingArticles.map((article) => (
                     <div
                       key={article.id}
-                      className="group flex flex-col justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5 transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)]/45"
+                      className="group flex flex-col justify-between gap-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/40 p-4 transition-all hover:border-[var(--accent)] hover:bg-white"
                     >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[var(--accent)]">
+                        <span className="font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-deep)]">
                           {article.outletName}
                         </span>
-                        <span className="text-[var(--muted)] tabular-nums">
-                          <span suppressHydrationWarning>{relativeTime(article.publishedAt)}</span>
+                        <span suppressHydrationWarning className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
+                          {relativeTime(article.publishedAt)}
                         </span>
                       </div>
-                      <p className="text-sm font-medium leading-snug text-[var(--foreground)]">
+                      <p className="font-serif text-[15px] font-bold leading-snug text-[var(--foreground)]">
                         {article.title}
                       </p>
                       {article.snippet && (
-                        <p className="text-xs text-[var(--muted)] line-clamp-2">
+                        <p className="text-xs leading-relaxed text-[var(--muted)] line-clamp-2">
                           {article.snippet}
                         </p>
                       )}
-                      <div className="mt-1 flex items-center justify-between border-t border-[var(--card-border)] pt-1">
-                        <div className="flex items-center gap-2">
+                      <div className="mt-1 flex items-center justify-between border-t border-[var(--card-border)]/60 pt-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {article.analysis ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--success)]">
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[var(--success)] uppercase">
                               <ShieldCheck className="size-3" />
-                              Bias Analyzed ({article.analysis.qualityChecklist.grade} quality)
+                              Analyzed ({article.analysis.qualityChecklist.grade} quality)
                             </span>
                           ) : (
-                            <span className="text-[11px] text-[var(--muted)]">
+                            <span className="font-mono text-[10px] text-[var(--muted)] uppercase">
                               Verification pending
                             </span>
                           )}
                         </div>
-                        {onSelectArticle && article.analysis && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onSelectArticle(article);
-                            }}
-                            className="h-6 gap-1 px-2 text-xs text-[var(--accent-deep)] hover:text-[var(--foreground)]"
+                        <div className="flex items-center gap-1.5">
+                          {onSelectArticle && article.analysis && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onSelectArticle(article);
+                              }}
+                              className="h-7 gap-1 rounded-md px-2 text-xs text-[var(--accent-deep)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-deep)]"
+                            >
+                              <span className="font-mono text-[11px]">Inspect Analysis</span>
+                              <ArrowUpRight className="size-3" />
+                            </Button>
+                          )}
+                          <a
+                            href={article.url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            onClick={(event) => event.stopPropagation()}
+                            className="inline-flex size-7 items-center justify-center rounded-md border border-[var(--card-border)] text-[var(--accent-deep)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                            aria-label={`Read original article: ${article.title}`}
+                            title="Read original article"
                           >
-                            <span>Inspect Analysis</span>
-                            <ArrowUpRight className="size-3" />
-                          </Button>
-                        )}
-                        <a
-                          href={article.url}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          onClick={(event) => event.stopPropagation()}
-                          className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--accent-deep)] hover:bg-[var(--accent-soft)]"
-                          aria-label={`Read original article: ${article.title}`}
-                          title="Read original article"
-                        >
-                          <ArrowUpRight className="size-3.5" aria-hidden />
-                        </a>
+                            <ArrowUpRight className="size-3.5" aria-hidden />
+                          </a>
+                        </div>
                       </div>
                     </div>
                   ))
                 ) : (
-                  <p className="text-xs text-[var(--muted)]">
+                  <p className="font-mono text-xs text-[var(--muted)]">
                     Direct citations are being verified by the ingestion pipeline.
                   </p>
                 )}
@@ -160,8 +164,8 @@ export function DeltaDetailModal({
             </div>
           </div>
 
-          <div className="mt-6 flex justify-end">
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+          <div className="mt-6 flex justify-end border-t border-[var(--card-border)] pt-4">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} className="rounded-lg font-mono text-xs">
               Close
             </Button>
           </div>

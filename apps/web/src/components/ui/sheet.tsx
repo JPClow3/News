@@ -56,7 +56,7 @@ function SheetContent({
       >
         {children}
         <SheetPrimitive.Close
-          className="absolute right-4 top-4 rounded-md p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+          className="absolute right-3 top-3 inline-flex size-10 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
           aria-label="Close"
         >
           <X className="size-4" />
@@ -67,13 +67,13 @@ function SheetContent({
 }
 
 function SheetHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col gap-1.5 p-6 pb-2", className)} {...props} />;
+  return <div className={cn("flex max-h-[48dvh] shrink-0 flex-col gap-1.5 overflow-y-auto p-5 pb-2 sm:p-6", className)} {...props} />;
 }
 
 function SheetBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("flex flex-col gap-4 overflow-y-auto px-6 pb-8", className)}
+      className={cn("flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-8 sm:px-6", className)}
       {...props}
     />
   );

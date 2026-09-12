@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BriefingEvidence } from "@news/briefing";
 import {
+  coverageForClusterArticles,
   independentArticleIds,
   prioritizeBriefingRows,
   prioritizeBriefingSourceTextRows,
@@ -138,3 +139,42 @@ describe("briefing refresh policy", () => {
     )).toBe(true);
   });
 });
+
+describe("cluster coverage calculation (coverageForClusterArticles)", () => {
+  it("returns null when fewer than 5 independent articles have data", () => {
+    const articles = [
+      { baselineLean: -20, framingScore: -30 },
+      { baselineLean: 0, framingScore: 5 },
+      { baselineLean: 20, framingScore: 40 },
+      { baselineLean: null, framingScore: null },
+    ];
+    // Only 3 have valid data (< 5) -> returns null
+    expect(coverageForClusterArticles(articles)).toBeNull();
+  });
+
+  it("calculates exact 100% sum coverage split when at least 5 articles have data", () => {
+    const articles = [
+      { baselineLean: -45, framingScore: -50, framingConfidence: 80 },
+      { baselineLean: -30, framingScore: -20, framingConfidence: 75 },
+      { baselineLean: 0, framingScore: 0, framingConfidence: 85 },
+      { baselineLean: 25, framingScore: 10, framingConfidence: 80 },
+      { baselineLean: 45, framingScore: 50, framingConfidence: 80 },
+    ];
+    const split = coverageForClusterArticles(articles);
+    expect(split).not.toBeNull();
+    expect(split!.left + split!.center + split!.right).toBe(100);
+  });
+
+  it("excludes known syndications from coverage quorum and counts", () => {
+    const articles = [
+      { baselineLean: -45, framingScore: -50 },
+      { baselineLean: -45, framingScore: -50, dedupeOf: "parent-id" }, // excluded
+      { baselineLean: 0, framingScore: 0 },
+      { baselineLean: 0, framingScore: 5 },
+      { baselineLean: 45, framingScore: 40 },
+    ];
+    // 5 rows provided, but 1 is dedupeOf, leaving 4 independent -> below threshold (5) -> null
+    expect(coverageForClusterArticles(articles)).toBeNull();
+  });
+});
+

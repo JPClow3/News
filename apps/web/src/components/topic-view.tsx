@@ -28,12 +28,12 @@ function Section({
   return (
     <section className={`mt-10 ${className ?? ""}`}>
       <div className="ledger-rule flex items-center gap-3 pl-10">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--accent-deep)]">
+        <h2 className="font-mono text-xs font-bold uppercase tracking-[0.16em] text-[var(--accent-deep)]">
           {title}
         </h2>
         <span className="h-px flex-1 bg-[var(--card-border)]" />
       </div>
-      <div className="mt-4">{children}</div>
+      <div className="mt-4.5">{children}</div>
     </section>
   );
 }
@@ -57,12 +57,10 @@ export function TopicView({
 
   const [selectedEventFilter, setSelectedEventFilter] = useState<string | null>(null);
   const [exploreOpen, setExploreOpen] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isRefreshing, startRefresh] = React.useTransition();
 
   const handleRefresh = () => {
-    setIsRefreshing(true);
-    router.refresh();
-    window.setTimeout(() => setIsRefreshing(false), 1200);
+    startRefresh(() => router.refresh());
   };
 
   React.useEffect(() => {
@@ -83,6 +81,7 @@ export function TopicView({
       </div>
 
       {/* Hero Header */}
+      {!initialTopic && <p className="mb-4 rounded-lg border border-[var(--card-border)] bg-[var(--surface-warning)] px-4 py-3 text-xs leading-relaxed text-[var(--warning)]">Sample briefing · Demonstration data for exploring Signal Ledger. These reports and timestamps are not live news.</p>}
       <TopicHero
         title={topic.displayName}
         slug={topic.slug}
@@ -91,6 +90,7 @@ export function TopicView({
         updatedAt={isRefreshing ? "Refreshing…" : topic.provenance.lastUpdated}
         briefingStatus={topic.provenance.briefingStatus}
         onRefresh={handleRefresh}
+        isRefreshing={isRefreshing}
         dataWindow={initialArticles !== undefined ? "last 7 days" : "last 24 hours"}
       />
 
@@ -122,7 +122,10 @@ export function TopicView({
             <EventsTable
               events={topic.events}
               articles={articles}
-              onFilterByEvent={(eventId) => setSelectedEventFilter(eventId)}
+              onFilterByEvent={(eventId) => {
+                setSelectedEventFilter(eventId);
+                document.getElementById("article-reports")?.scrollIntoView({ block: "start" });
+              }}
               selectedEventFilter={selectedEventFilter}
             />
           </Section>

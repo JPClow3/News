@@ -36,45 +36,63 @@ export function SiteHeader() {
 
   return (
     <>
-      <header className="glass sticky top-0 z-40">
-        <div className="mx-auto grid h-16 max-w-[1400px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-4 sm:px-6">
+      <header className="sticky top-0 z-40 border-b border-[var(--card-border)] bg-[rgba(255,253,249,0.96)] backdrop-blur-md">
+        {/* Editorial Top Folio Strip */}
+        <div className="hidden border-b border-[var(--card-border)]/70 bg-[var(--background)]/80 px-4 py-1 text-[10px] font-mono text-[var(--muted)] sm:block sm:px-6">
+          <div className="mx-auto flex max-w-[1400px] items-center justify-between">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-deep)]">
+                SIGNAL LEDGER
+              </span>
+              <span className="text-[var(--card-border)]">|</span>
+              <span className="tracking-wide">FOLLOW THE STORY</span>
+            </div>
+            <div className="hidden items-center gap-4 md:flex">
+              <span className="tracking-wide">CONTEXT · SOURCES · PERSPECTIVE</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Primary Masthead Bar */}
+        <div className="mx-auto grid h-16 max-w-[1400px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 sm:px-6">
           {/* Logo */}
           <Link
-              href="/"
-              className="group flex shrink-0 items-center gap-2 rounded-md py-1 pr-1 font-bold tracking-tight text-base sm:text-lg"
-              aria-label="Signal Ledger home"
-            >
-              <span className="transition-transform group-hover:scale-[1.03] sm:hidden"><BrandMark className="size-8" /></span>
-              <span className="hidden transition-transform group-hover:scale-[1.03] sm:inline-flex md:hidden"><BrandMark className="size-8" /></span>
-              <span className="hidden transition-transform group-hover:scale-[1.03] md:inline-flex"><BrandLockup /></span>
+            href="/"
+            className="group flex shrink-0 items-center gap-2 rounded-md py-1 pr-1 font-bold tracking-tight text-base sm:text-lg"
+            aria-label="Signal Ledger home"
+          >
+            <span className="transition-transform group-hover:scale-[1.03] sm:hidden"><BrandMark className="size-8" /></span>
+            <span className="hidden transition-transform group-hover:scale-[1.03] sm:inline-flex md:hidden"><BrandMark className="size-8" /></span>
+            <span className="hidden transition-transform group-hover:scale-[1.03] md:inline-flex"><BrandLockup /></span>
           </Link>
 
           {/* Center Search Bar Trigger */}
           <button
             type="button"
+            aria-label="Search the ledger"
             onClick={() => setCommandOpen(true)}
-            className="mx-auto flex h-9 min-w-0 w-full max-w-[300px] items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--card)] px-3 text-xs text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--foreground)]"
+            className="mx-auto flex h-9 min-w-0 w-full max-w-[340px] items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--background)] px-3 text-xs text-[var(--muted)] transition-all hover:border-[var(--accent)] hover:bg-white hover:text-[var(--foreground)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
-            <Search className="size-3.5 shrink-0" />
-            <span className="flex-1 truncate text-left">Search the ledger…</span>
-            <kbd className="hidden items-center gap-0.5 rounded border border-[var(--card-border)] bg-[var(--background)] px-1.5 py-0.2 font-mono text-[10px] lg:inline-flex">
-              ⌘K
+            <Search className="size-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="flex-1 truncate text-left font-medium">Search the ledger…</span>
+            <kbd className="hidden items-center gap-0.5 rounded border border-[var(--card-border)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] lg:inline-flex">
+              Ctrl K
             </kbd>
           </button>
 
           {/* Nav Actions */}
-          <nav className="flex shrink-0 items-center gap-1 text-sm">
+          <nav className="flex shrink-0 items-center gap-1.5 text-sm">
             {/* Explore topics */}
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setExploreOpen(true)}
               aria-label="Explore"
-              className="hidden gap-1.5 px-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)] sm:inline-flex"
+              className="hidden gap-1.5 rounded-lg px-2.5 text-xs text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)] sm:inline-flex"
               title="Explore topics"
             >
-              <Compass className="size-3.5" />
-              <span className="hidden lg:inline">Explore</span>
+              <Compass className="size-3.5 text-[var(--accent)]" />
+              <span className="hidden lg:inline font-medium">Explore</span>
             </Button>
 
             {/* Media Bias Map */}
@@ -82,13 +100,14 @@ export function SiteHeader() {
               href="/outlets"
               aria-label="Bias Map"
               className={cn(
-                "hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors sm:inline-flex lg:px-3",
+                "hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors sm:inline-flex lg:px-3",
+                "min-h-10 min-w-10 justify-center",
                 pathname === "/outlets"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-deep)]"
-                  : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                  ? "border border-[#b8d7df] bg-[var(--accent-soft)] text-[var(--accent-deep)]"
+                  : "border border-transparent text-[var(--muted)] hover:border-[var(--card-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
-              <Scale className="size-3.5" />
+              <Scale className="size-3.5 text-[var(--accent)]" />
               <span className="hidden lg:inline">Bias Map</span>
             </Link>
 
@@ -98,27 +117,27 @@ export function SiteHeader() {
               size="sm"
               onClick={() => setFollowingOpen(true)}
               aria-label="Following"
-              className="hidden gap-1.5 px-2 text-xs sm:inline-flex lg:px-3"
+              className="hidden gap-1.5 rounded-lg border-[var(--card-border)] px-2.5 text-xs sm:inline-flex lg:px-3"
               title="Following topics"
             >
               <Heart className="size-3.5 fill-[#f4deda] text-[var(--right-color)]" />
-              <span className="hidden lg:inline">Following</span>
-              <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--accent)] tabular-nums">
+              <span className="hidden lg:inline font-medium">Following</span>
+              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-deep)] tabular-nums">
                 {followedSlugs.length}
               </span>
             </Button>
 
             {/* Saved Articles */}
-            {savedArticleIds.length > 0 && (
+            {(
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setSavedOpen(true)}
                 aria-label="Saved articles"
-                className="hidden h-8 p-2 text-[var(--muted)] hover:text-[var(--foreground)] sm:inline-flex"
+                className="h-10 w-10 p-0 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                 title="Saved articles"
               >
-                <Bookmark className="size-4 fill-[#e2f0e5] text-[var(--success)]" />
+                <Bookmark className={cn("size-4", savedArticleIds.length > 0 && "fill-[#e2f0e5] text-[var(--success)]")} />
               </Button>
             )}
 
@@ -127,7 +146,7 @@ export function SiteHeader() {
               variant="ghost"
               size="sm"
               onClick={() => setSettingsOpen(true)}
-              className="h-8 p-2 text-[var(--muted)] hover:text-[var(--foreground)]"
+              className="h-9 w-9 p-0 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
               title="Preferences & Settings"
             >
               <Settings className="size-4" />

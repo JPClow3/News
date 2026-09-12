@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Bookmark,
   Settings,
+  X,
 } from "lucide-react";
 import { MOCK_ARTICLES, OUTLETS_DIRECTORY, type MockArticle } from "@/lib/mock-data";
 import { TopicIcon } from "./topic-icon";
@@ -116,68 +117,74 @@ export function CommandMenu({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out" />
-        <Dialog.Content className="fixed left-1/2 top-[15%] z-50 w-[min(92vw,620px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card)] shadow-2xl focus:outline-none">
+        <Dialog.Content className="ledger-sheet fixed left-1/2 top-[5dvh] z-50 flex max-h-[90dvh] w-[min(92vw,640px)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-2xl focus:outline-none">
+          <Dialog.Title className="sr-only">Search Signal Ledger</Dialog.Title>
+          <Dialog.Description className="sr-only">Find topics, outlets and reports, or open your saved articles and preferences.</Dialog.Description>
+          {/* Folio Strip */}
+          <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--background)]/80 px-4 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+            <span>Search the ledger</span>
+          </div>
+
           {/* Search Header */}
           <div className="flex items-center gap-3 border-b border-[var(--card-border)] px-4 py-3.5">
-            <Search className="size-5 text-[var(--muted)]" />
+            <Search className="size-5 text-[var(--accent)]" />
             <input
               type="text"
+              aria-label="Search topics, outlets and reports"
               placeholder="Search topics, major developments, outlets, articles..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               autoFocus
-              className="flex-1 bg-transparent text-sm text-[var(--foreground)] placeholder-[var(--muted)] focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent font-sans text-base text-[var(--foreground)] placeholder-[var(--muted)] focus:outline-none"
             />
-            <kbd className="hidden items-center gap-0.5 rounded border border-[var(--card-border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] sm:inline-flex">
-              ESC
-            </kbd>
+            <Dialog.Close aria-label="Close search" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--accent-soft)]"><X className="size-4" /></Dialog.Close>
           </div>
 
           {/* Results List */}
-          <div className="max-h-[60vh] overflow-y-auto p-3 space-y-4">
+          <div className="min-h-0 overflow-y-auto p-3.5 space-y-4">
             {/* Quick Actions if query is empty */}
             {!q && (
-              <div className="space-y-1">
-                <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              <div className="space-y-1.5">
+                <p className="px-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                   Quick Navigation
                 </p>
-                <div className="grid grid-cols-2 gap-1.5 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-xs">
                   <button
                     onClick={() => {
                       onOpenChange(false);
                       onOpenExplore?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
+                    className="flex items-center gap-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/40 p-3 text-left text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-white"
                   >
                     <Compass className="size-4 text-[var(--accent)]" />
-                    <span>Explore All Topics</span>
+                    <span className="font-medium">Explore All Topics</span>
                   </button>
                   <button
                     onClick={() => navigateTo("/outlets")}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
+                    className="flex items-center gap-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/40 p-3 text-left text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-white"
                   >
                     <Scale className="size-4 text-[var(--accent)]" />
-                    <span>Media Bias Spectrum</span>
+                    <span className="font-medium">Media Bias Spectrum</span>
                   </button>
                   <button
                     onClick={() => {
                       onOpenChange(false);
                       onOpenSaved?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
+                    className="flex items-center gap-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/40 p-3 text-left text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-white"
                   >
                     <Bookmark className="size-4 text-[var(--success)]" />
-                    <span>Saved Articles</span>
+                    <span className="font-medium">Saved Articles</span>
                   </button>
                   <button
                     onClick={() => {
                       onOpenChange(false);
                       onOpenSettings?.();
                     }}
-                    className="flex items-center gap-2 rounded-xl p-2.5 text-left text-[var(--foreground)] transition-colors hover:bg-[var(--accent-soft)]"
+                    className="flex items-center gap-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/40 p-3 text-left text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-white"
                   >
                     <Settings className="size-4 text-[var(--warning)]" />
-                    <span>Preferences & Settings</span>
+                    <span className="font-medium">Preferences &amp; Settings</span>
                   </button>
                 </div>
               </div>
@@ -186,24 +193,24 @@ export function CommandMenu({
             {/* Topics Section */}
             {matchingTopics.length > 0 && (
               <div className="space-y-1">
-                <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                <p className="px-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                   Topics ({matchingTopics.length})
                 </p>
                 {matchingTopics.map((topic) => (
                   <button
                     key={topic.slug}
                     onClick={() => navigateTo(`/topic/${topic.slug}`)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[var(--accent-soft)]"
+                    className="group flex w-full items-center justify-between gap-3 rounded-lg border border-transparent p-2.5 text-left transition-all hover:border-[var(--card-border)] hover:bg-[var(--accent-soft)]/35"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-[var(--card-border)] bg-[var(--background)] text-[var(--accent-deep)]">
                         <TopicIcon slug={topic.slug} icon={topic.icon} className="size-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)] transition-colors truncate">
+                        <p className="font-serif text-sm font-bold text-[var(--foreground)] transition-colors group-hover:text-[var(--accent)] truncate">
                           {topic.displayName}
                         </p>
-                        <p className="text-xs text-[var(--muted)] truncate">
+                        <p className="font-mono text-xs text-[var(--muted)] truncate">
                           {topic.category} · {topic.deltas.length} deltas tracked
                         </p>
                       </div>
@@ -217,7 +224,7 @@ export function CommandMenu({
             {/* Outlets Section */}
             {matchingOutlets.length > 0 && (
               <div className="space-y-1">
-                <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                <p className="px-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                   Media Outlets & Reliability
                 </p>
                 {matchingOutlets.map((outlet) => (
@@ -272,9 +279,9 @@ export function CommandMenu({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between border-t border-[var(--card-border)] bg-[var(--background)] px-4 py-2 text-[11px] text-[var(--muted)]">
+          <div className="hidden shrink-0 items-center justify-between border-t border-[var(--card-border)] bg-[var(--background)] px-4 py-2 text-xs text-[var(--muted)] sm:flex">
             <span>Press <kbd className="rounded border border-[var(--card-border)] px-1 py-0.2 font-mono text-[10px]">ESC</kbd> to close</span>
-            <span>Use arrow keys to navigate</span>
+            <span>Tab to navigate · Enter to select</span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

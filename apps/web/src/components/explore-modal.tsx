@@ -6,7 +6,6 @@ import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Check,
-  Compass,
   Plus,
   Search,
   X,
@@ -15,7 +14,6 @@ import {
 import { TopicIcon } from "./topic-icon";
 import { useUserStore } from "@/lib/user-store";
 import { useTopicCatalog } from "@/lib/topic-catalog";
-import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CustomTopicDialog } from "./custom-topic-dialog";
 
@@ -60,26 +58,29 @@ export function ExploreModal({
       <Dialog.Root open={open} onOpenChange={onOpenChange}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[min(94vw,760px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border border-[var(--card-border)] bg-[var(--card)] p-6 sm:p-8 shadow-2xl focus:outline-none">
+          <Dialog.Content className="ledger-sheet fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[min(94vw,760px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-2xl focus:outline-none sm:p-8">
             {/* Header */}
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--card-border)] pb-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="flex size-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                    <Compass className="size-4" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="ledger-stamp border border-[var(--accent-deep)]/25 bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+                    DISCOVER
                   </span>
-                  <Dialog.Title className="text-xl font-bold tracking-tight text-[var(--foreground)]">
-                    Explore topics
-                  </Dialog.Title>
+                  <span className="font-mono text-xs text-[var(--muted)]">
+
+                  </span>
                 </div>
-                <Dialog.Description className="mt-1.5 text-xs sm:text-sm text-[var(--muted)]">
+                <Dialog.Title className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[var(--foreground)]">
+                  Explore topics
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 text-xs text-[var(--muted)] sm:text-sm">
                   Discover and follow living briefings across global sectors.
                 </Dialog.Description>
               </div>
 
               <Dialog.Close asChild>
                 <button
-                  className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                   aria-label="Close"
                 >
                   <X className="size-4" />
@@ -90,13 +91,13 @@ export function ExploreModal({
             {/* Search & Custom Topic Action */}
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted)]" />
+                <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--accent)]" />
                 <input
                   type="text"
                   placeholder="Search topics by subject or keyword..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[var(--card-border)] bg-[var(--background)] pl-9 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                  className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--background)] pl-10 pr-4 text-xs text-[var(--foreground)] placeholder-[var(--muted)] transition-all focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
                 />
               </div>
 
@@ -104,9 +105,9 @@ export function ExploreModal({
                 variant="outline"
                 size="sm"
                 onClick={() => setShowCustomDialog(true)}
-                className="gap-1.5 whitespace-nowrap text-xs border-dashed"
+                className="h-10 gap-1.5 whitespace-nowrap rounded-lg border-dashed font-mono text-xs hover:border-[var(--accent)] hover:text-[var(--accent-deep)]"
               >
-                <Plus className="size-3.5" />
+                <Plus className="size-3.5 text-[var(--accent)]" />
                 <span>Create Custom Topic</span>
               </Button>
             </div>
@@ -117,10 +118,10 @@ export function ExploreModal({
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`rounded-lg px-3 py-1 font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-8 shrink-0 rounded-md px-3 py-1 font-mono text-xs transition-colors whitespace-nowrap ${
                     selectedCategory === cat
-                      ? "bg-[var(--accent)] text-white shadow-sm"
-                      : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                      ? "bg-[var(--accent-deep)] text-white shadow-xs font-semibold"
+                      : "border border-[var(--card-border)] bg-[var(--background)]/60 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
                   }`}
                 >
                   {cat}
@@ -136,22 +137,22 @@ export function ExploreModal({
                 return (
                   <div
                     key={topic.slug}
-                    className="flex flex-col justify-between rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4 transition-all hover:border-[#b8d7df] hover:bg-white"
+                    className="ledger-sheet flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--background)]/40 p-4.5 transition-all hover:border-[var(--accent)] hover:bg-white"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="flex size-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-deep)]">
-                          <TopicIcon slug={topic.slug} icon={topic.icon} className="size-5" />
+                        <span className="flex size-9 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--accent-deep)]">
+                          <TopicIcon slug={topic.slug} icon={topic.icon} className="size-4.5" />
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <span className="rounded border border-[var(--card-border)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--muted)] uppercase">
                           {topic.category}
-                        </Badge>
+                        </span>
                       </div>
 
                       <Link
                         href={`/topic/${topic.slug}`}
                         onClick={() => onOpenChange(false)}
-                        className="mt-3 block font-semibold text-sm text-[var(--foreground)] hover:text-[var(--accent)] transition-colors"
+                        className="mt-3 block font-serif text-base font-bold text-[var(--foreground)] transition-colors hover:text-[var(--accent)]"
                       >
                         {topic.displayName}
                       </Link>
@@ -161,17 +162,17 @@ export function ExploreModal({
                       </p>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-[var(--card-border)] pt-3">
-                      <span className="text-[11px] text-[var(--muted)] tabular-nums">
-                        {topic.deltas.length} deltas · {topic.events.length} developments
+                    <div className="mt-4 flex items-center justify-between border-t border-[var(--card-border)]/70 pt-3">
+                      <span className="font-mono text-[11px] text-[var(--muted)]">
+                        {topic.deltas.length} {topic.deltas.length === 1 ? "signal" : "signals"}
                       </span>
 
                       <div className="flex items-center gap-1.5">
                         <Button
-                          variant={following ? "secondary" : "default"}
+                          variant={following ? "outline" : "default"}
                           size="sm"
                           onClick={() => toggleFollow(topic.slug)}
-                          className="h-7 px-3 text-xs gap-1"
+                          className="h-7 gap-1 rounded-md px-2.5 font-mono text-[11px]"
                         >
                           {following ? (
                             <>
@@ -189,9 +190,10 @@ export function ExploreModal({
                         <Link
                           href={`/topic/${topic.slug}`}
                           onClick={() => onOpenChange(false)}
-                          className="rounded-lg p-1 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                          className="inline-flex size-7 items-center justify-center rounded-md border border-[var(--card-border)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                          aria-label={`Open topic briefing: ${topic.displayName}`}
                         >
-                          <ArrowUpRight className="size-4" />
+                          <ArrowUpRight className="size-3.5" />
                         </Link>
                       </div>
                     </div>

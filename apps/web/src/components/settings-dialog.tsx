@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Settings, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useUserStore } from "@/lib/user-store";
 import { Button } from "./ui/button";
 
@@ -19,31 +19,37 @@ export function SettingsDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,540px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border border-[var(--card-border)] bg-[var(--card)] p-6 sm:p-8 shadow-2xl focus:outline-none">
-          <div className="flex items-start justify-between gap-4">
+        <Dialog.Content className="ledger-sheet fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,540px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-6 shadow-2xl focus:outline-none sm:p-8">
+          <div className="flex items-start justify-between gap-4 border-b border-[var(--card-border)] pb-4">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-[#fbf3e6] text-[var(--warning)]">
-                  <Settings className="size-4" />
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="ledger-stamp border border-[#ead9bf] bg-[#fbf3e6] text-[var(--warning)]">
+                  SYSTEM CALIBRATION
                 </span>
-                <Dialog.Title className="text-lg font-bold text-[var(--foreground)]">
-                  Preferences & Calibration
-                </Dialog.Title>
+                <span className="font-mono text-xs text-[var(--muted)]">
+                  PREFERENCES
+                </span>
               </div>
+              <Dialog.Title className="mt-2.5 font-serif text-xl font-bold text-[var(--foreground)]">
+                Preferences &amp; Calibration
+              </Dialog.Title>
               <Dialog.Description className="mt-1 text-xs text-[var(--muted)]">
                 Customize reading density, bias spectrum presentation, and offline cache.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <button className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]">
+              <button
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                aria-label="Close"
+              >
                 <X className="size-4" />
               </button>
             </Dialog.Close>
           </div>
 
-          <div className="mt-6 space-y-5 text-sm">
+          <div className="mt-6 space-y-4 text-sm">
             {/* Reading Density */}
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/60 p-3.5">
               <div>
                 <p className="font-medium text-[var(--foreground)]">Compact Reading View</p>
                 <p className="text-xs text-[var(--muted)]">Display headlines in a denser list format</p>
@@ -57,7 +63,7 @@ export function SettingsDialog({
             </div>
 
             {/* Bias Spectrum Style */}
-            <div className="space-y-2 rounded-xl border border-[var(--card-border)] bg-[var(--background)] p-3.5">
+            <div className="space-y-2 rounded-lg border border-[var(--card-border)] bg-[var(--background)]/60 p-3.5">
               <p className="font-medium text-[var(--foreground)]">Bias Spectrum Visualization</p>
               <p className="text-xs text-[var(--muted)]">Choose how political framing indicators are rendered</p>
               <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
@@ -66,10 +72,10 @@ export function SettingsDialog({
                     key={style}
                     type="button"
                     onClick={() => updatePreferences({ spectrumStyle: style })}
-                    className={`rounded-lg border p-2 capitalize transition-all ${
+                    className={`rounded-md border p-2 font-mono text-xs capitalize transition-all ${
                       preferences.spectrumStyle === style
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] font-medium"
-                        : "border-[var(--card-border)] bg-[var(--card)] text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-deep)] font-semibold shadow-xs"
+                        : "border-[var(--card-border)] bg-[var(--card)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--foreground)]"
                     }`}
                   >
                     {style}

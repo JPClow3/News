@@ -40,7 +40,7 @@ test.describe("audit remediation flows", () => {
     await expect(page.getByRole("heading", { name: "Local Test Topic" })).toBeVisible();
   });
 
-  test("settings change the rendered spectrum presentation and audio behavior", async ({ page }) => {
+  test("settings change spectrum presentation without simulating unavailable audio", async ({ page }) => {
     await page.goto("/");
     await page.getByTitle("Preferences & Settings").click();
     await page.getByRole("button", { name: "numeric" }).click();
@@ -48,6 +48,9 @@ test.describe("audit remediation flows", () => {
     await page.getByRole("button", { name: "Done" }).click();
 
     await expect(page.locator('[data-spectrum-style="numeric"]').first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Pause 60s Situation Briefing" })).toBeVisible();
+    await expect(page.getByText("Audio is not available yet. Read the briefing transcript below.")).toBeVisible();
+    await expect(page.locator("audio")).toHaveCount(0);
+    await page.getByRole("button", { name: "Open audio briefing transcript" }).click();
+    await expect(page.getByRole("dialog", { name: "Audio Briefing Transcript" })).toBeVisible();
   });
 });

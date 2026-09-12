@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useState } from "react";
 import { motion } from "framer-motion";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Check,
   TriangleAlert,
@@ -20,6 +21,7 @@ import {
 import type { Analysis } from "@news/core";
 import { BRAND_NAME } from "@/lib/brand";
 import {
+  computeArticleReliabilityScore,
   differenceStatement,
   framingLabel,
   LOW_CONFIDENCE_THRESHOLD,
@@ -90,7 +92,7 @@ function FramingAxis({
 
         {/* Article position bubble */}
         <motion.span
-          className="absolute top-1/2 z-10 size-4 -translate-y-1/2 rounded-full border-2 border-[var(--card)] bg-[var(--foreground)] shadow-lg"
+          className="absolute top-1/2 z-10 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--card)] bg-[var(--foreground)] shadow-lg"
           initial={{ left: "50%", opacity: 0, scale: 0.5 }}
           animate={{
             left: `${pctArticle}%`,
@@ -129,13 +131,13 @@ function Panel({
   const Icon = PANEL_ICONS[icon];
   return (
     <motion.section
-      initial={{ opacity: 0, y: 14 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.1, type: "spring", stiffness: 160, damping: 22 }}
-      className="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-5 shadow-sm"
+      transition={{ duration: 0.2 }}
+      className="ledger-sheet rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 shadow-xs"
     >
-      <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[var(--muted)]">
-        <Icon className="size-3.5" aria-hidden />
+      <h3 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-deep)]">
+        <Icon className="size-3.5 text-[var(--accent)]" aria-hidden />
         {title}
       </h3>
       <div className="mt-3.5">{children}</div>
@@ -159,104 +161,112 @@ export function AnalysisSheet({
   const [activeTab, setActiveTab] = useState<"all" | "framing" | "language" | "quality" | "comparison" | "reader">("all");
   const [feedbackGiven, setFeedbackGiven] = useState<"helpful" | "unhelpful" | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
 
   if (!analysis) return null;
   const extAnalysis = analysis as ExtendedAnalysis;
   const lowConfidence = analysis.framingConfidence < LOW_CONFIDENCE_THRESHOLD;
 
-  const handleCopyCitation = () => {
+  const handleCopyCitation = async () => {
     const text = `Bias Analysis: "${articleTitle}" (${baseline.outletName})\nFraming: ${framingLabel(analysis.framingScore)} (${analysis.framingConfidence}% confidence)\nSource Quality: ${analysis.qualityChecklist.grade.toUpperCase()}\nAnalyzed via ${BRAND_NAME}.`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setCopyError(false);
+    } catch {
+      setCopied(false);
+      setCopyError(true);
+    }
+    setTimeout(() => { setCopied(false); setCopyError(false); }, 2500);
   };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right">
-        <SheetHeader>
+        <SheetHeader className="border-b border-[var(--card-border)] pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
-            <Badge variant="default" className="text-[10px]">
+            <span className="ledger-stamp border border-[var(--accent-deep)]/25 bg-[var(--accent-soft)] text-[var(--accent-deep)]">
               Multi-Dimensional Analysis
-            </Badge>
+            </span>
             <div className="flex items-center gap-1.5">
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={handleCopyCitation}
-                className="h-7 gap-1 px-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                className="h-7 gap-1 rounded-md border-[var(--card-border)] px-2 font-mono text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 {copied ? <Check className="size-3 text-[var(--success)]" /> : <Share2 className="size-3" />}
-                <span>{copied ? "Copied" : "Share"}</span>
+                <span aria-live="polite">{copied ? "Copied" : copyError ? "Copy unavailable" : "Share"}</span>
               </Button>
             </div>
           </div>
 
-          <h2 className="mt-1 break-words pr-6 text-lg font-semibold leading-snug text-[var(--foreground)]">
+          <Dialog.Title className="mt-2 break-words pr-6 font-serif text-xl font-bold leading-snug text-[var(--foreground)]">
             {articleTitle}
-          </h2>
+          </Dialog.Title>
+          <Dialog.Description className="sr-only">Compare political framing, language, source quality and other reporting.</Dialog.Description>
 
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words text-xs text-[var(--muted)]">
-            <span className="max-w-full font-medium text-[var(--accent-deep)]">{baseline.outletName}</span>
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words font-mono text-xs text-[var(--muted)]">
+            <span className="max-w-full font-semibold text-[var(--accent-deep)]">{baseline.outletName}</span>
             <span>·</span>
-            <span>model {analysis.modelId}</span>
+            <span>MODEL: {analysis.modelId}</span>
             <span>·</span>
-            <span>prompt {analysis.promptVersion}</span>
+            <span>PROMPT: {analysis.promptVersion}</span>
           </div>
 
           {/* Quick Filter Tabs */}
-          <div className="mt-3 flex items-center gap-1 overflow-x-auto border-b border-[var(--card-border)] pb-2 text-xs">
+          <div className="mt-3.5 flex items-center gap-1 overflow-x-auto text-xs">
             <button
-              onClick={() => setActiveTab("all")}
+              aria-pressed={activeTab === "all"} onClick={() => setActiveTab("all")}
               className={cn(
-                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "all" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                activeTab === "all" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               All Panels
             </button>
             <button
-              onClick={() => setActiveTab("framing")}
+              aria-pressed={activeTab === "framing"} onClick={() => setActiveTab("framing")}
               className={cn(
-                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "framing" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                activeTab === "framing" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Framing
             </button>
             <button
-              onClick={() => setActiveTab("language")}
+              aria-pressed={activeTab === "language"} onClick={() => setActiveTab("language")}
               className={cn(
-                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "language" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                activeTab === "language" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Language
             </button>
             <button
-              onClick={() => setActiveTab("quality")}
+              aria-pressed={activeTab === "quality"} onClick={() => setActiveTab("quality")}
               className={cn(
-                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "quality" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                activeTab === "quality" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Quality
             </button>
             <button
-              onClick={() => setActiveTab("comparison")}
+              aria-pressed={activeTab === "comparison"} onClick={() => setActiveTab("comparison")}
               className={cn(
-                "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                activeTab === "comparison" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                activeTab === "comparison" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
               )}
             >
               Peer Comparison
             </button>
             {extAnalysis.readerContent && (
               <button
-                onClick={() => setActiveTab("reader")}
+                aria-pressed={activeTab === "reader"} onClick={() => setActiveTab("reader")}
                 className={cn(
-                  "rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap",
-                  activeTab === "reader" ? "bg-[var(--accent-deep)] text-white" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
+                  "min-h-10 shrink-0 rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-all whitespace-nowrap",
+                  activeTab === "reader" ? "bg-[var(--accent-deep)] text-white shadow-xs" : "text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--foreground)]",
                 )}
               >
                 Reader Mode
@@ -283,7 +293,7 @@ export function AnalysisSheet({
               )}
 
               <dl className="mt-4 space-y-2 border-t border-[var(--card-border)] pt-4 text-sm">
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">Publication baseline prior</dt>
                     <dd className="font-medium">
                       {baseline.baselineScore === null
@@ -291,13 +301,13 @@ export function AnalysisSheet({
                         : `${framingLabel(baseline.baselineScore)} (${baseline.baselineScore > 0 ? `+${baseline.baselineScore}` : baseline.baselineScore})`}
                     </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">This article specific lean</dt>
                   <dd className="font-medium">{framingLabel(analysis.framingScore)} ({analysis.framingScore > 0 ? `+${analysis.framingScore}` : analysis.framingScore})</dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                   <dt className="shrink-0 text-[var(--muted)]">Baseline difference</dt>
-                  <dd className="text-right text-xs font-medium leading-snug text-[var(--success)]">
+                  <dd className="sm:text-right text-xs font-medium leading-snug text-[var(--success)]">
                     {baseline.baselineScore === null
                       ? "No calibrated outlet baseline is available."
                       : differenceStatement(
@@ -372,7 +382,7 @@ export function AnalysisSheet({
           {/* Panel 3: Source Quality Checklist */}
           {(activeTab === "all" || activeTab === "quality") && (
             <Panel title="Panel 3: Source Quality & Verification" icon="quality">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <Badge
                   variant={
                     analysis.qualityChecklist.grade === "high"
@@ -384,11 +394,19 @@ export function AnalysisSheet({
                 >
                   {analysis.qualityChecklist.grade.toUpperCase()} SOURCE QUALITY
                 </Badge>
-                {extAnalysis.reliabilityScore && (
-                  <span className="text-xs font-mono text-[var(--muted)]">
-                    Reliability Score: <span className="font-bold text-[var(--foreground)]">{extAnalysis.reliabilityScore}/100</span>
-                  </span>
-                )}
+                {(() => {
+                  const reliability =
+                    extAnalysis.reliabilityScore ??
+                    computeArticleReliabilityScore({
+                      checklist: analysis.qualityChecklist,
+                      languageFindings: analysis.languageFindings,
+                    });
+                  return (
+                    <span className="text-xs font-mono text-[var(--muted)]">
+                      Reliability Score: <span className="font-bold text-[var(--foreground)]">{reliability}/100</span>
+                    </span>
+                  );
+                })()}
               </div>
 
               <ul className="space-y-2 text-sm">
@@ -465,8 +483,8 @@ export function AnalysisSheet({
 
           {/* User Feedback Loop Calibration */}
           <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--background)] p-4 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--muted)]">Was this multi-dimensional analysis accurate?</span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[var(--muted)]">Was this analysis helpful to you?</span>
               <div className="flex items-center gap-1.5">
                 <Button
                   variant={feedbackGiven === "helpful" ? "default" : "outline"}
@@ -475,7 +493,7 @@ export function AnalysisSheet({
                   className="h-7 px-2.5 text-xs gap-1"
                 >
                   <ThumbsUp className="size-3" />
-                  <span>Accurate</span>
+                  <span>Helpful</span>
                 </Button>
                 <Button
                   variant={feedbackGiven === "unhelpful" ? "secondary" : "outline"}
@@ -484,13 +502,13 @@ export function AnalysisSheet({
                   className="h-7 px-2.5 text-xs gap-1"
                 >
                   <ThumbsDown className="size-3" />
-                  <span>Calibrate</span>
+                  <span>Not helpful</span>
                 </Button>
               </div>
             </div>
             {feedbackGiven && (
               <p className="mt-2 flex items-center gap-1 text-[11px] text-[var(--success)]">
-                <CheckCircle2 className="size-3" /> Thank you. Your feedback helps calibrate our bias scoring algorithms.
+                <CheckCircle2 className="size-3" /> Your selection is noted for this view only. It is not sent or used to change ratings.
               </p>
             )}
           </div>

@@ -21,19 +21,13 @@ export function LiveIndicator({
   updatedAt,
   className,
   onRefresh,
+  isRefreshing = false,
 }: {
   updatedAt: string;
   className?: string;
   onRefresh?: () => void;
+  isRefreshing?: boolean;
 }) {
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const handleRefreshClick = () => {
-    setIsRefreshing(true);
-    onRefresh?.();
-    setTimeout(() => setIsRefreshing(false), 1200);
-  };
-
   return (
     <div
       role="status"
@@ -54,7 +48,7 @@ export function LiveIndicator({
       {onRefresh && (
         <button
           type="button"
-          onClick={handleRefreshClick}
+          onClick={onRefresh}
           aria-label={isRefreshing ? "Refreshing briefing" : "Refresh briefing"}
           disabled={isRefreshing}
           // Keep a one-pixel cushion for browsers that report fractional
@@ -79,6 +73,7 @@ export function TopicHero({
   dataWindow = "last 24 hours",
   briefingStatus = "generated",
   onRefresh,
+  isRefreshing = false,
 }: {
   title: string;
   slug?: string;
@@ -89,6 +84,7 @@ export function TopicHero({
   dataWindow?: string;
   briefingStatus?: "generated" | "evidence" | "pending";
   onRefresh?: () => void;
+  isRefreshing?: boolean;
 }) {
   const { isFollowing, toggleFollow } = useUserStore();
   const following = isFollowing(slug);
@@ -114,65 +110,81 @@ export function TopicHero({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card)] shadow-[var(--shadow)]">
+    <div className="ledger-sheet relative overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-[var(--shadow)]">
+      {/* Top Folio Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 px-5 py-2 sm:px-8">
+        <div className="flex items-center gap-2.5">
+          <span className="ledger-stamp border border-[var(--accent-deep)]/25 bg-[var(--accent-soft)] text-[var(--accent-deep)]">
+            {category}
+          </span>
+          <span className="hidden text-[var(--card-border)] sm:inline">/</span>
+          <span className={cn(
+            "inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider",
+            briefingStatus === "pending" || briefingStatus === "evidence"
+              ? "text-[var(--warning)]"
+              : "text-[var(--success)]",
+          )}>
+            <span className={cn(
+              "size-1.5 rounded-full",
+              briefingStatus === "pending" || briefingStatus === "evidence"
+                ? "bg-[var(--warning)]"
+                : "bg-[var(--success)] animate-pulse",
+            )} />
+            {briefingStatus === "pending"
+              ? "Briefing pending"
+              : briefingStatus === "evidence"
+                ? "Evidence digest"
+                : "Live briefing"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 font-mono text-[11px] text-[var(--muted)]">
+          <span className="hidden md:inline">
+            WINDOW: <span className="font-semibold text-[var(--foreground)]">{dataWindow}</span>
+          </span>
+          <span className="hidden text-[var(--card-border)] md:inline">|</span>
+          <LiveIndicator updatedAt={updatedAt} onRefresh={onRefresh} isRefreshing={isRefreshing} />
+        </div>
+      </div>
+
       <motion.div
-        initial={{ opacity: 0, y: 18 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 120, damping: 20 }}
-        className="grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]"
+        className="grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
       >
-        <div className="flex min-w-0 flex-col justify-between p-6 sm:p-8 lg:p-10">
+        <div className="flex min-w-0 flex-col justify-between p-5 sm:p-8 lg:p-10">
           <div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="border-l-2 border-[var(--accent)] pl-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-deep)]">
-                {category}
-              </span>
-              <span className={cn(
-                "inline-flex items-center gap-1 text-[10px] font-medium",
-                briefingStatus === "pending" || briefingStatus === "evidence"
-                  ? "text-[var(--warning)]"
-                  : "text-[var(--success)]",
-              )}>
-                <span className={cn(
-                  "size-1.5 rounded-full",
-                  briefingStatus === "pending" || briefingStatus === "evidence"
-                    ? "bg-[var(--warning)]"
-                    : "bg-[var(--success)]",
-                )} />
-                {briefingStatus === "pending"
-                  ? "Briefing pending"
-                  : briefingStatus === "evidence"
-                    ? "Evidence digest"
-                    : "Live briefing"}
-              </span>
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-mono tracking-widest text-[var(--muted)] uppercase">
+              <span>THE STORY SO FAR</span>
             </div>
 
-            <h1 className="mt-3 max-w-xl break-words text-[clamp(2rem,8vw,3rem)] font-semibold leading-[1.05] tracking-[-0.04em]">
-              <span className="text-gradient">{title}</span>
+            <h1 className="max-w-xl break-words font-serif text-[clamp(2.2rem,5vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.035em] text-[var(--foreground)]">
+              {title}
             </h1>
 
             {description && (
-              <p className="mt-4 max-w-xl text-sm leading-relaxed text-[var(--muted)]">
-                {description}
-              </p>
+              <div className="mt-4 border-l-2 border-[var(--accent)]/50 pl-4">
+                <p className="max-w-xl text-sm leading-relaxed text-[var(--foreground)]/85">
+                  {description}
+                </p>
+              </div>
             )}
 
-            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-              <LiveIndicator updatedAt={updatedAt} onRefresh={onRefresh} />
-              <span className="hidden h-4 w-px bg-[var(--card-border)] sm:block" aria-hidden />
+            <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs md:hidden">
               <span className="text-[var(--muted)]">
                 Data window: <span className="font-medium text-[var(--foreground)]">{dataWindow}</span>
               </span>
             </div>
           </div>
 
-          <div className="mt-7 flex flex-wrap items-center gap-2.5">
+          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[var(--card-border)]/70 pt-4 sm:mt-8 sm:pt-5">
             <Button
               variant={following ? "secondary" : "default"}
               size="sm"
               onClick={() => toggleFollow(slug)}
               aria-pressed={following}
-              className="min-h-10 gap-1.5 px-4 font-medium transition-colors"
+              className="min-h-10 gap-2 rounded-lg px-4 font-medium transition-all shadow-sm"
             >
               {following ? (
                 <>
@@ -191,7 +203,7 @@ export function TopicHero({
               variant="outline"
               size="sm"
               onClick={handleShare}
-              className="min-h-10 gap-1.5 px-3 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+              className="min-h-10 gap-1.5 rounded-lg border-[var(--card-border)] px-3 text-xs text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--foreground)]"
               title="Share topic link"
             >
               {copied ? (
@@ -214,19 +226,25 @@ export function TopicHero({
           </div>
         </div>
 
-        <div className="relative min-h-[220px] overflow-hidden border-t border-[var(--card-border)] bg-[#dfe7e7] lg:min-h-[300px] lg:border-l lg:border-t-0">
-          <Image
-            src={imageSrc}
-            alt="Atmospheric dawn cityscape used as editorial context for this briefing"
-            fill
-            priority
-            sizes="(max-width: 1023px) 100vw, 55vw"
-            className="object-cover"
-          />
-          <div className="absolute inset-0 bg-slate-950/10" aria-hidden />
-          <span className="absolute bottom-4 left-4 rounded-full border border-white/30 bg-slate-950/35 px-3 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-white backdrop-blur-sm">
-            Editorial context
-          </span>
+        {/* Archival Photographic Plate Container */}
+        <div className="relative flex flex-col justify-between border-t border-[var(--card-border)] bg-[var(--surface-subtle)] p-3 lg:border-l lg:border-t-0 sm:p-4">
+          <div className="relative min-h-[140px] w-full flex-1 overflow-hidden rounded-lg border border-[var(--card-border)] bg-[#dfe7e7] sm:min-h-[220px] lg:min-h-[280px]">
+            <Image
+              src={imageSrc}
+              alt="Atmospheric dawn cityscape used as editorial context for this briefing"
+              fill
+              priority
+              sizes="(max-width: 1023px) 100vw, 45vw"
+              className="object-cover"
+            />
+            <div className="absolute inset-0 bg-slate-950/15" aria-hidden />
+            <span className="absolute bottom-3 left-3 rounded border border-white/40 bg-slate-950/60 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-white backdrop-blur-sm">
+              Editorial context
+            </span>
+          </div>
+          <div className="mt-2 px-1 text-xs leading-relaxed text-[var(--muted)]">
+            Illustrative image · Not a photograph of current events
+          </div>
         </div>
       </motion.div>
     </div>

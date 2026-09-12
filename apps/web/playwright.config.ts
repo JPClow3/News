@@ -1,17 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const packageManager = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+const externalBaseURL = process.env.PLAYWRIGHT_BASE_URL;
 
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
   retries: 0,
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: externalBaseURL ?? "http://localhost:3000",
     trace: "on-first-retry",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
+  webServer: externalBaseURL ? undefined : {
     // Production server: immune to NODE_ENV quirks that break `next dev`
     // Tailwind processing, and closer to real usage.
     // Use the Windows executable explicitly; resolving the PowerShell shim
