@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemorySnapshotStore } from "./snapshot";
 import { createStubEmbedder } from "./embeddings";
 import {
@@ -238,6 +238,15 @@ const fakeFetcher = {
 /* ── Tests ──────────────────────────────────────────────────────── */
 
 describe("runIngestForTopic (e2e)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-30T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("normalizes News API filters before request and cache construction", () => {
     expect(normalizeNewsApiSources({
       newsApi: {

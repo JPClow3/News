@@ -16,10 +16,13 @@ type SqlExecutor = {
 };
 
 export function hasRequiredSchema(result: unknown): boolean {
-  const rows = (result as SchemaProbeResult).rows ?? [];
+  const rawRows = Array.isArray(result)
+    ? result
+    : (result as SchemaProbeResult | null | undefined)?.rows;
+  const rows = Array.isArray(rawRows) ? rawRows : [];
   const tables = new Set(
     rows
-      .map((row) => typeof row.table_name === "string" ? row.table_name : null)
+      .map((row) => (row && typeof (row as { table_name?: unknown }).table_name === "string" ? (row as { table_name: string }).table_name : null))
       .filter((name): name is string => Boolean(name)),
   );
   return REQUIRED_TABLES.every((table) => tables.has(table));

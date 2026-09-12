@@ -4,7 +4,9 @@ import { hasRequiredSchema, probeDatabaseReadiness, REQUIRED_TABLES } from "../d
 describe("database readiness probe", () => {
   it("requires every durable collection table", () => {
     expect(hasRequiredSchema({ rows: REQUIRED_TABLES.map((table_name) => ({ table_name })) })).toBe(true);
+    expect(hasRequiredSchema(REQUIRED_TABLES.map((table_name) => ({ table_name })))).toBe(true);
     expect(hasRequiredSchema({ rows: [{ table_name: "topics" }] })).toBe(false);
+    expect(hasRequiredSchema([{ table_name: "topics" }])).toBe(false);
   });
 
   it("distinguishes a reachable database from missing migrations", async () => {
