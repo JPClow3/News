@@ -40,14 +40,15 @@
       "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache", "BucketCachePurge"]
     }
   ],
-  // Ingest stays frequent; the intelligence stages use their own hourly
-  // windows so a transient provider failure cannot block collection.
+  // Ingest every 30 minutes. Neon suspends after about 5 idle minutes, so a
+  // 10-minute cron kept the database awake all day. Intelligence runs in the
+  // same top-of-hour window (minutes 2, 5, and 8) so those jobs share that wake.
   "triggers": {
     "crons": [
-      "*/10 * * * *", // ingest — every 10 minutes
-      "7 * * * *", // cluster — durable story grouping
-      "17 * * * *", // analyze — new articles each hour
-      "33 * * * *" // brief — evidence-linked digest each hour
+      "*/30 * * * *", // ingest — every 30 minutes
+      "2 * * * *", // cluster — durable story grouping
+      "5 * * * *", // analyze — new articles each hour
+      "8 * * * *" // brief — evidence-linked digest each hour
     ]
   },
   "observability": {
@@ -90,10 +91,9 @@
       },
       "triggers": {
         "crons": [
-          "*/15 * * * *", // ingest — every 15 minutes
-          "7 * * * *", // cluster — hourly
-          "17 * * * *", // analyze — hourly
-          "33 * * * *" // brief — hourly
+          "0 8 * * *", // ingest — 08:00 UTC
+          "0 14 * * *", // ingest — 14:00 UTC
+          "0 20 * * *" // ingest — 20:00 UTC
         ]
       },
       "r2_buckets": [

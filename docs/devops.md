@@ -125,15 +125,20 @@ Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worke
 
 | Cron (UTC) | Pipeline | Work |
 |---|---|---|
-| `*/10 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
-| `7 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
-| `17 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
-| `33 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
+| `*/30 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
+| `2 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
+| `5 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
+| `8 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
 
 Clustering runs before analysis so new articles can receive peer context. Briefings
 then use recent article evidence plus durable event context and prior deltas.
+The three intelligence crons sit inside the same few minutes as the top-of-hour
+ingest. Neon suspends after about five idle minutes, so spacing them further
+apart was keeping the database awake between jobs.
 
-Staging uses the same intelligence cadence with its own secrets and database.
+Staging does not run the hourly intelligence crons. Its ingest trigger fires
+three times a day (`0 8 * * *`, `0 14 * * *`, `0 20 * * *`) against its own
+secrets and database. `/api/cron/intelligence` remains available for a manual run.
 
 Ingest keeps curated publisher RSS/Atom as the baseline and can add the
 configured News API `/v2/everything` discovery lane when `NEWS_API_KEY` exists.
@@ -186,10 +191,10 @@ the same source batch to continue.
 ```mermaid
 flowchart TD
     CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
-    WH --> INGEST["ingest */10min"]
-    WH --> CLUSTER["cluster at :07"]
-    WH --> ANALYZE["analyze at :17"]
-    WH --> BRIEF["brief at :33"]
+    WH --> INGEST["ingest */30min"]
+    WH --> CLUSTER["cluster at :02"]
+    WH --> ANALYZE["analyze at :05"]
+    WH --> BRIEF["brief at :08"]
 
     INGEST --> SRC[("News APIs · RSS feeds")]
     INGEST --> R2[("R2 snapshot bucket")]
@@ -223,7 +228,7 @@ probe.
 
 The `/api/health/pipeline` probe is the operational freshness signal. It reads
 the latest durable run for each active topic and reports `ok` only when ingest
-is fresh within 30 minutes and each downstream stage is fresh within three
+is fresh within 45 minutes and each downstream stage is fresh within three
 hours. It also reports the transport/cache state of every configured RSS/Atom
 or News API collection lane (`ok`, `failed`, `stale`, or `missing`) without
 returning raw error text. A recent `running` row is reported as running; an old

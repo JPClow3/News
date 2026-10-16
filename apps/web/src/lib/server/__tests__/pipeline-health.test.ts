@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newsApiCacheKey, type TopicQuery } from "@news/ingestion";
-import { pipelineStatus, readPipelineHealth, summarizeFeedCache, summarizePipelineRun, topicHasNoHealthyFeed } from "../pipeline-health";
+import { INGEST_FRESHNESS_MS, pipelineStatus, readPipelineHealth, summarizeFeedCache, summarizePipelineRun, topicHasNoHealthyFeed } from "../pipeline-health";
 
 const now = new Date("2026-08-30T12:00:00.000Z");
 
@@ -63,6 +63,25 @@ describe("pipeline health summaries", () => {
       metrics: {},
       errors: ["interrupted"],
     }, now, 30 * 60 * 1_000)).toMatchObject({ status: "interrupted", errorCount: 1 });
+  });
+
+  it("stays fresh across one 30-minute ingest interval and goes stale after a miss", () => {
+    const fresh = new Date(now.getTime() - 40 * 60 * 1_000);
+    expect(summarizePipelineRun({
+      startedAt: fresh,
+      finishedAt: fresh,
+      status: "ok",
+      metrics: {},
+      errors: [],
+    }, now, INGEST_FRESHNESS_MS).status).toBe("ok");
+    const missed = new Date(now.getTime() - 50 * 60 * 1_000);
+    expect(summarizePipelineRun({
+      startedAt: missed,
+      finishedAt: missed,
+      status: "ok",
+      metrics: {},
+      errors: [],
+    }, now, INGEST_FRESHNESS_MS).status).toBe("stale");
   });
 
   it("requires every stage to be fresh for an ok pipeline", () => {

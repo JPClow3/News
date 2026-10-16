@@ -234,6 +234,8 @@ export type IngestResult = {
   newsApiPagesFetched: number;
   newsApiResultsTruncated: number;
   articleFetchFailures: number;
+  /** Article pages skipped because the publisher consistently blocks fetches. */
+  articleFetchesSkipped: number;
   articleContentUpdateFailures: number;
   /** Fresh article rows retained for later snapshot/embedding enrichment. */
   articleEnrichmentDeferred: number;
@@ -252,6 +254,10 @@ export type IngestResult = {
 // Keep ordinary feeds within the same response budget used by the scheduled
 // source audit; per-source overrides can still be shorter for slow discovery.
 const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+// Article HTML is best-effort. A paywall or bot challenge that hangs should
+// not consume three 20s feed attempts and starve the rest of the cron.
+const DEFAULT_HTML_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_HTML_MAX_ATTEMPTS = 2;
 // Match the scheduled source audit: one transient edge failure should not
 // discard a source cycle, while the bound still keeps cron work predictable.
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -270,7 +276,42 @@ const MAX_NEWS_API_PAGES = 5;
 type DefaultFetcherOptions = {
   timeoutMs?: number;
   maxAttempts?: number;
+  /** Override the shorter default used only for article HTML fetches. */
+  htmlTimeoutMs?: number;
+  htmlMaxAttempts?: number;
 };
+
+/**
+ * Publishers that consistently refuse Worker article fetches (paywall or bot
+ * challenge). Bloomberg, NYT, FT, and Axios account for the cron exceptions.
+ * RSS/Atom collection for these outlets still runs; only the HTML backfill is
+ * skipped so one blocked response cannot fail the run or fill the retry queue.
+ */
+const BLOCKED_ARTICLE_HOSTS = ["bloomberg.com", "nytimes.com", "ft.com", "axios.com"] as const;
+
+export function isBlockedArticleHost(url: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return false;
+  }
+  return BLOCKED_ARTICLE_HOSTS.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+}
+
+function articleFetchTarget(article: { sourceUrl?: string | null; canonicalUrl: string }): string {
+  return typeof article.sourceUrl === "string" && /^https?:\/\//i.test(article.sourceUrl.trim())
+    ? article.sourceUrl.trim()
+    : article.canonicalUrl;
+}
+
+function logArticleFetchFailure(scope: "backfill" | "html", url: string, error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  const label = scope === "backfill" ? "article backfill fetch failed" : "HTML fetch failed";
+  // String only. Passing an Error object to console.error is recorded as a
+  // Worker exception, which fails the cron invocation even after we catch it.
+  console.warn(`[ingest] ${label}: ${url}: ${detail}`);
+}
 
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
@@ -307,11 +348,14 @@ async function operationWithRetry<T>(operation: () => Promise<T>): Promise<T> {
 type ArticleBackfillResult = {
   complete: boolean;
   articleFetchFailures: number;
+  articleFetchesSkipped: number;
   snapshotWrites: number;
   snapshotFailures: number;
   embeddingFailures: number;
   embedded: number;
   errors: string[];
+  /** Incomplete only because the publisher page could not be fetched. Retry later; do not fail the run. */
+  retryableFetchMiss: boolean;
 };
 
 /**
@@ -327,9 +371,13 @@ export function selectBackfillCandidates(
   if (limit <= 0) return [];
   const queues = new Map<string, RecentArticleRecord[]>();
   for (const article of recent) {
-    const needsSnapshot = article.snapshotKey === null || article.snapshotKey === undefined;
+    const blocked = isBlockedArticleHost(articleFetchTarget(article));
+    const needsSnapshot = !blocked && (article.snapshotKey === null || article.snapshotKey === undefined);
     const needsEmbedding = includeEmbeddingBackfill && article.hasEmbedding === false;
     if (article.dedupeOf || (!needsSnapshot && !needsEmbedding)) continue;
+    // A blocked publisher will not yield HTML on a later pass. Keep the slot
+    // only when a stored excerpt can still repair a missing embedding.
+    if (blocked && !article.excerpt?.trim()) continue;
     const key = article.outletId ?? `article:${article.id}`;
     const queue = queues.get(key) ?? [];
     queue.push(article);
@@ -369,16 +417,22 @@ async function backfillArticle(
   let snapshotBytes: Uint8Array | null = null;
   const errors: string[] = [];
   let articleFetchFailures = 0;
+  let articleFetchesSkipped = 0;
   let snapshotWrites = 0;
   let snapshotFailures = 0;
   let embeddingFailures = 0;
   let embedded = 0;
   let contentUpdateFailed = false;
-  const fetchUrl = typeof article.sourceUrl === "string" && /^https?:\/\//i.test(article.sourceUrl.trim())
-    ? article.sourceUrl.trim()
-    : article.canonicalUrl;
+  const fetchUrl = articleFetchTarget(article);
+  const blocked = isBlockedArticleHost(fetchUrl);
+  if (blocked) {
+    // Waive the snapshot so this row does not return on every cron.
+    needsSnapshot = false;
+    articleFetchesSkipped += 1;
+    console.warn(`[ingest] skipping article fetch for blocked host: ${fetchUrl}`);
+  }
 
-  if (article.snapshotKey) {
+  if (!blocked && article.snapshotKey) {
     try {
       const stored = await deps.snapshotStore.get(article.snapshotKey);
       if (stored) {
@@ -398,7 +452,7 @@ async function backfillArticle(
     }
   }
 
-  if (!cleanText && (needsSnapshot || needsEmbedding)) {
+  if (!blocked && !cleanText && (needsSnapshot || needsEmbedding)) {
     try {
       const html = await deps.fetcher.fetchHtml(fetchUrl);
       const extracted = extractArticleText(html);
@@ -408,11 +462,12 @@ async function backfillArticle(
       } else {
         articleFetchFailures += 1;
         errors.push(`Article backfill content was unusable: ${article.canonicalUrl}`);
+        console.warn(`[ingest] article backfill fetch failed: ${article.canonicalUrl}: content was unusable`);
       }
     } catch (error) {
       articleFetchFailures += 1;
       errors.push(`Article backfill fetch failed: ${article.canonicalUrl}`);
-      console.error(`[ingest] article backfill fetch failed: ${article.canonicalUrl}`, error);
+      logArticleFetchFailure("backfill", article.canonicalUrl, error);
     }
   }
 
@@ -465,14 +520,21 @@ async function backfillArticle(
 
   const snapshotReady = !needsSnapshot || snapshotWrites > 0;
   const embeddingReady = !needsEmbedding || embedded > 0;
+  const complete = snapshotReady && embeddingReady && !contentUpdateFailed;
   return {
-    complete: snapshotReady && embeddingReady && !contentUpdateFailed,
+    complete,
     articleFetchFailures,
+    articleFetchesSkipped,
     snapshotWrites,
     snapshotFailures,
     embeddingFailures,
     embedded,
     errors,
+    retryableFetchMiss: !complete
+      && articleFetchFailures > 0
+      && snapshotFailures === 0
+      && embeddingFailures === 0
+      && !contentUpdateFailed,
   };
 }
 
@@ -496,6 +558,7 @@ type PendingArticleEnrichment = {
 
 type ArticleEnrichmentResult = {
   articleFetchFailures: number;
+  articleFetchesSkipped: number;
   articleContentUpdateFailures: number;
   snapshotWrites: number;
   snapshotFailures: number;
@@ -510,25 +573,33 @@ async function enrichInsertedArticle(
   let cleanText = "";
   let snapshotBytes: Uint8Array | null = null;
   let articleFetchFailures = 0;
+  let articleFetchesSkipped = 0;
   let articleContentUpdateFailures = 0;
   let snapshotWrites = 0;
   let snapshotFailures = 0;
   const errors: string[] = [];
+  const blocked = isBlockedArticleHost(article.fetchUrl);
 
-  try {
-    const html = await deps.fetcher.fetchHtml(article.fetchUrl);
-    const extracted = extractArticleText(html);
-    if (isUsableArticleText(extracted)) {
-      snapshotBytes = new TextEncoder().encode(html);
-      cleanText = extracted;
-    } else {
+  if (blocked) {
+    articleFetchesSkipped += 1;
+    console.warn(`[ingest] skipping article fetch for blocked host: ${article.fetchUrl}`);
+  } else {
+    try {
+      const html = await deps.fetcher.fetchHtml(article.fetchUrl);
+      const extracted = extractArticleText(html);
+      if (isUsableArticleText(extracted)) {
+        snapshotBytes = new TextEncoder().encode(html);
+        cleanText = extracted;
+      } else {
+        articleFetchFailures += 1;
+        errors.push(`Article content was unusable: ${article.canonicalUrl}`);
+        console.warn(`[ingest] HTML fetch failed: ${article.canonicalUrl}: content was unusable`);
+      }
+    } catch (error) {
       articleFetchFailures += 1;
-      errors.push(`Article content was unusable: ${article.canonicalUrl}`);
+      errors.push(`Article fetch failed: ${article.canonicalUrl}`);
+      logArticleFetchFailure("html", article.canonicalUrl, error);
     }
-  } catch (error) {
-    articleFetchFailures += 1;
-    errors.push(`Article fetch failed: ${article.canonicalUrl}`);
-    console.error(`[ingest] HTML fetch failed: ${article.canonicalUrl}`, error);
   }
 
   const excerpt = makeExcerpt(cleanText || article.feedExcerpt);
@@ -569,6 +640,7 @@ async function enrichInsertedArticle(
 
   return {
     articleFetchFailures,
+    articleFetchesSkipped,
     articleContentUpdateFailures,
     snapshotWrites,
     snapshotFailures,
@@ -670,7 +742,7 @@ async function requestWithRetry<T = Response>(
   impl: HttpFetch,
   url: string,
   init: RequestInit,
-  options: Required<DefaultFetcherOptions>,
+  options: Required<Pick<DefaultFetcherOptions, "timeoutMs" | "maxAttempts">>,
   consume: (response: Response) => Promise<T> = async (response) => response as T,
 ): Promise<T> {
   let lastError: unknown;
@@ -678,35 +750,35 @@ async function requestWithRetry<T = Response>(
   for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
-    let response: Response;
     try {
-      response = await impl(url, { ...init, signal: controller.signal });
-    } catch (error) {
-      lastError = error;
-      if (attempt >= options.maxAttempts) throw error;
-      clearTimeout(timeout);
-      await wait(retryDelayMs(attempt));
-      continue;
-    }
-
-    if (response.ok || response.status === 304) {
+      let response: Response;
       try {
-        const result = await consume(response);
-        clearTimeout(timeout);
-        return result;
+        response = await impl(url, { ...init, signal: controller.signal });
       } catch (error) {
         lastError = error;
-        clearTimeout(timeout);
         if (attempt >= options.maxAttempts) throw error;
-        await wait(retryDelayMs(attempt, response));
+        await wait(retryDelayMs(attempt));
         continue;
       }
+
+      if (response.ok || response.status === 304) {
+        try {
+          return await consume(response);
+        } catch (error) {
+          lastError = error;
+          if (attempt >= options.maxAttempts) throw error;
+          await wait(retryDelayMs(attempt, response));
+          continue;
+        }
+      }
+
+      const error = new Error(`fetch ${response.status} ${url}`);
+      if (!isRetryableStatus(response.status) || attempt >= options.maxAttempts) throw error;
+      lastError = error;
+      await wait(retryDelayMs(attempt, response));
+    } finally {
+      clearTimeout(timeout);
     }
-    clearTimeout(timeout);
-    const error = new Error(`fetch ${response.status} ${url}`);
-    if (!isRetryableStatus(response.status) || attempt >= options.maxAttempts) throw error;
-    lastError = error;
-    await wait(retryDelayMs(attempt, response));
   }
 
   throw lastError instanceof Error ? lastError : new Error(`fetch failed ${url}`);
@@ -723,7 +795,7 @@ export function createDefaultFetcher(
   impl: HttpFetch = fetch,
   options: DefaultFetcherOptions = {},
 ): Fetcher {
-  const requestOptions: Required<DefaultFetcherOptions> = {
+  const requestOptions: Required<Pick<DefaultFetcherOptions, "timeoutMs" | "maxAttempts">> = {
     timeoutMs: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
     maxAttempts: options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
   };
@@ -740,7 +812,10 @@ export function createDefaultFetcher(
     async fetchHtml(url) {
       return requestWithRetry(impl, url, {
         headers: { "user-agent": "news-bot/0.1 (+ingest)", accept: "text/html, application/xhtml+xml" },
-      }, requestOptions, (response) => response.text());
+      }, {
+        timeoutMs: options.htmlTimeoutMs ?? Math.min(requestOptions.timeoutMs, DEFAULT_HTML_FETCH_TIMEOUT_MS),
+        maxAttempts: options.htmlMaxAttempts ?? Math.min(requestOptions.maxAttempts, DEFAULT_HTML_MAX_ATTEMPTS),
+      }, (response) => response.text());
     },
     async fetchFeed(url, validators = {}, feedOptions = {}) {
       const headers: Record<string, string> = {
@@ -1089,6 +1164,7 @@ function emptyResult(topicSlug: string, durationMs = 0): IngestResult {
     newsApiPagesFetched: 0,
     newsApiResultsTruncated: 0,
     articleFetchFailures: 0,
+    articleFetchesSkipped: 0,
     articleContentUpdateFailures: 0,
     articleEnrichmentDeferred: 0,
     itemFailures: 0,
@@ -1722,6 +1798,7 @@ export async function runIngestForTopic(
   let newsApiPagesFetched = 0;
   let newsApiResultsTruncated = 0;
   let articleFetchFailures = 0;
+  let articleFetchesSkipped = 0;
   let articleContentUpdateFailures = 0;
   let articleEnrichmentDeferred = 0;
   let itemFailures = 0;
@@ -1748,12 +1825,30 @@ export async function runIngestForTopic(
   const backfillResults = await mapWithConcurrency(
     backfillCandidates,
     Math.min(4, deps.feedConcurrency ?? 4),
-    (article) => backfillArticle(article, topic.id, deps),
+    async (article) => {
+      try {
+        return await backfillArticle(article, topic.id, deps);
+      } catch (error) {
+        logArticleFetchFailure("backfill", article.canonicalUrl, error);
+        return {
+          complete: false,
+          articleFetchFailures: 1,
+          articleFetchesSkipped: 0,
+          snapshotWrites: 0,
+          snapshotFailures: 0,
+          embeddingFailures: 0,
+          embedded: 0,
+          errors: [`Article backfill fetch failed: ${article.canonicalUrl}`],
+          retryableFetchMiss: true,
+        } satisfies ArticleBackfillResult;
+      }
+    },
   );
   for (const result of backfillResults) {
     if (result.complete) backfilled += 1;
-    else backfillFailures += 1;
+    else if (!result.retryableFetchMiss) backfillFailures += 1;
     articleFetchFailures += result.articleFetchFailures;
+    articleFetchesSkipped += result.articleFetchesSkipped;
     snapshots += result.snapshotWrites;
     snapshotFailures += result.snapshotFailures;
     embedded += result.embedded;
@@ -1957,10 +2052,33 @@ export async function runIngestForTopic(
   const enrichmentResults = await mapWithConcurrency(
     enrichmentsToRun,
     Math.min(4, deps.feedConcurrency ?? 4),
-    (article) => enrichInsertedArticle(article, deps),
+    async (article) => {
+      try {
+        return await enrichInsertedArticle(article, deps);
+      } catch (error) {
+        logArticleFetchFailure("html", article.canonicalUrl, error);
+        return {
+          articleFetchFailures: 1,
+          articleFetchesSkipped: 0,
+          articleContentUpdateFailures: 0,
+          snapshotWrites: 0,
+          snapshotFailures: 0,
+          embedding: article.feedExcerpt
+            ? {
+                articleId: article.articleId,
+                title: article.title,
+                text: `${article.title}\n\n${article.feedExcerpt}`,
+                canonicalUrl: article.canonicalUrl,
+              }
+            : null,
+          errors: [`Article fetch failed: ${article.canonicalUrl}`],
+        } satisfies ArticleEnrichmentResult;
+      }
+    },
   );
   for (const result of enrichmentResults) {
     articleFetchFailures += result.articleFetchFailures;
+    articleFetchesSkipped += result.articleFetchesSkipped;
     articleContentUpdateFailures += result.articleContentUpdateFailures;
     snapshots += result.snapshotWrites;
     snapshotFailures += result.snapshotFailures;
@@ -1989,7 +2107,10 @@ export async function runIngestForTopic(
   embeddingFailures += embeddingResult.failures;
   errors.push(...embeddingResult.errors);
 
-  const failureCount = feedFailures + newsApiFailures + newsApiPartialFailures + newsApiResultsTruncated + backfillFailures + articleFetchFailures + articleContentUpdateFailures + articleEnrichmentDeferred + itemFailures + unresolvedOutlets + snapshotFailures + embeddingFailures;
+  // Article-page misses are logged and left for a later backfill (or skipped
+  // entirely on hosts that always block). They must not flip the topic to
+  // partial/failed: one paywalled URL was failing the whole cron run.
+  const failureCount = feedFailures + newsApiFailures + newsApiPartialFailures + newsApiResultsTruncated + backfillFailures + articleContentUpdateFailures + articleEnrichmentDeferred + itemFailures + unresolvedOutlets + snapshotFailures + embeddingFailures;
   const configuredSources = feeds.length + newsApiSources.length;
   const failedSources = feedFailures + newsApiFailures;
   if (configuredSources === 0) {
@@ -2023,6 +2144,7 @@ export async function runIngestForTopic(
     newsApiPagesFetched,
     newsApiResultsTruncated,
     articleFetchFailures,
+    articleFetchesSkipped,
     articleContentUpdateFailures,
     articleEnrichmentDeferred,
     itemFailures,
