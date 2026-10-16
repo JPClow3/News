@@ -84,8 +84,8 @@ flowchart TD
 | Environment | Hosting Target | Worker Name / Container | Database Target | R2 Bucket | Cron Schedule |
 |---|---|---|---|---|---|
 | **Development** | Local Workerd / Miniflare | `wrangler dev` | Local Docker DB / Neon dev branch | `news-snapshots-preview` | Manual triggers |
-| **Staging** | Cloudflare Workers | `news-staging` | Neon `staging` branch | `news-snapshots-staging` | Ingest (`*/15 * * * *`) + cluster (`:07`) + intelligence (`:17`, `:33` hourly) |
-| **Production** | Cloudflare Workers | `news` | Neon `main` branch | `news-snapshots` | Ingest (`*/10 * * * *`) + cluster (`:07`) + intelligence (`:17`, `:33` hourly) |
+| **Staging** | Cloudflare Workers | `news-staging` | Neon `staging` branch | `news-snapshots-staging` | Ingest only, three times a day (`0 8 * * *`, `0 14 * * *`, `0 20 * * *` UTC). Intelligence is manual. |
+| **Production** | Cloudflare Workers | `news` | Neon `main` branch | `news-snapshots` | Ingest (`*/30 * * * *`) + cluster (`:02`) + analyze (`:05`) + brief (`:08`) hourly |
 | **Self-Hosted** | Docker / Compose | `news-web` (`:3000`) | `news-db` (`:5432`) | Local S3 or Neon | Cron container / systemd timer |
 
 ---
@@ -387,10 +387,12 @@ Cron triggers configured in `apps/web/wrangler.jsonc`:
 
 | Trigger Schedule | Stage | Description | Failure Handling |
 |---|---|---|---|
-| `*/10 * * * *` | **Ingest** | Scrapes active topic RSS/APIs → R2 snapshots → dedupe → optional vector embeddings | Retries on next tick; source evidence is retained even when optional enrichment is unavailable |
-| `7 * * * *` | **Cluster** | pgvector-backed cosine-similarity grouping in a 48h sliding window with durable event memberships | Failed clusters remain visible until the next successful refresh; stage outcome is recorded in `intelligence_runs` |
-| `17 * * * *` | **Analyze** | LLM scoring and source-quality panels from R2 evidence | Failed analyses are retained as versioned audit rows; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
-| `33 * * * *` | **Brief** | Evidence-linked situation summary and delta calculations | Failed generation leaves the last successful briefing untouched; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
+| `*/30 * * * *` | **Ingest** | Scrapes active topic RSS/APIs → R2 snapshots → dedupe → optional vector embeddings | Retries on next tick; a blocked article page is logged and skipped. Source evidence is retained even when optional enrichment is unavailable |
+| `2 * * * *` | **Cluster** | pgvector-backed cosine-similarity grouping in a 48h sliding window with durable event memberships | Failed clusters remain visible until the next successful refresh; stage outcome is recorded in `intelligence_runs` |
+| `5 * * * *` | **Analyze** | LLM scoring and source-quality panels from R2 evidence | Failed analyses are retained as versioned audit rows; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
+| `8 * * * *` | **Brief** | Evidence-linked situation summary and delta calculations | Failed generation leaves the last successful briefing untouched; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
+
+Production places cluster, analyze, and brief a few minutes after the top-of-hour ingest so they share one Neon wake. Neon suspends after about five idle minutes, and the previous 10-minute ingest plus three separated hourly jobs kept compute up all day. Staging (`news-staging`) does not run those hourly jobs. It ingests at 08:00, 14:00, and 20:00 UTC only.
 
 ---
 

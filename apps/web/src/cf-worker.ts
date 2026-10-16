@@ -7,11 +7,15 @@
  * then `wrangler deploy` (which bundles this file together with the
  * OpenNext handler).
  *
- * Pipeline cron semantics:
- *   - every 10 minutes  -> run ingest
- *   - minute 7 hourly   -> refresh durable story clusters
- *   - minute 17 hourly  -> analyze newly ingested articles
- *   - minute 33 hourly  -> refresh the evidence-linked briefing
+ * Pipeline cron semantics (production):
+ *   - every 30 minutes  -> run ingest
+ *   - minute 2 hourly   -> refresh durable story clusters
+ *   - minute 5 hourly   -> analyze newly ingested articles
+ *   - minute 8 hourly   -> refresh the evidence-linked briefing
+ *
+ * Staging runs ingest only, three times a day (08:00, 14:00, 20:00 UTC), so
+ * its database can suspend between soaks. Intelligence stays manually
+ * triggerable there.
  *
  * We dispatch by inspecting `controller.cron` so the same handler can carry
  * future stages without changing the worker entry point.
@@ -42,6 +46,20 @@ export type Env = {
   WORKER_SELF_REFERENCE?: Fetcher;
 };
 
+const INTELLIGENCE_CRONS = {
+  "2 * * * *": "cluster",
+  "5 * * * *": "analyze",
+  "8 * * * *": "brief",
+} as const;
+
+function scheduledFailureEvent(cron: string): string {
+  const stage = INTELLIGENCE_CRONS[cron as keyof typeof INTELLIGENCE_CRONS];
+  if (stage === "cluster") return "cluster.failed";
+  if (stage === "analyze") return "analysis.failed";
+  if (stage === "brief") return "briefing.failed";
+  return "ingest.failed";
+}
+
 function logIntelligenceResults(
   pipeline: "cluster" | "analysis" | "briefing",
   cron: string,
@@ -69,8 +87,10 @@ const worker: ExportedHandler<Env> = {
     const work = (async () => {
         try {
           switch (controller.cron) {
-            case "*/10 * * * *":
-            case "*/15 * * * *": {
+            case "*/30 * * * *":
+            case "0 8 * * *":
+            case "0 14 * * *":
+            case "0 20 * * *": {
               const results = await runIngest({
                 DATABASE_URL: env.DATABASE_URL,
                 OPENAI_API_KEY: env.OPENAI_API_KEY,
@@ -96,6 +116,7 @@ const worker: ExportedHandler<Env> = {
                   newsApiPagesFetched: total.newsApiPagesFetched + result.newsApiPagesFetched,
                   newsApiResultsTruncated: total.newsApiResultsTruncated + result.newsApiResultsTruncated,
                   articleFetchFailures: total.articleFetchFailures + result.articleFetchFailures,
+                  articleFetchesSkipped: total.articleFetchesSkipped + result.articleFetchesSkipped,
                   articleContentUpdateFailures: total.articleContentUpdateFailures + result.articleContentUpdateFailures,
                   articleEnrichmentDeferred: total.articleEnrichmentDeferred + result.articleEnrichmentDeferred,
                   itemFailures: total.itemFailures + result.itemFailures,
@@ -126,6 +147,7 @@ const worker: ExportedHandler<Env> = {
                   newsApiPagesFetched: 0,
                   newsApiResultsTruncated: 0,
                   articleFetchFailures: 0,
+                  articleFetchesSkipped: 0,
                   articleContentUpdateFailures: 0,
                   articleEnrichmentDeferred: 0,
                   itemFailures: 0,
@@ -158,7 +180,7 @@ const worker: ExportedHandler<Env> = {
               }
               break;
             }
-            case "7 * * * *": {
+            case "2 * * * *": {
               const results = await runIntelligence(
                 {
                   DATABASE_URL: env.DATABASE_URL,
@@ -172,7 +194,7 @@ const worker: ExportedHandler<Env> = {
               }
               break;
             }
-            case "17 * * * *": {
+            case "5 * * * *": {
               const results = await runIntelligence(
                 {
                   DATABASE_URL: env.DATABASE_URL,
@@ -188,7 +210,7 @@ const worker: ExportedHandler<Env> = {
               }
               break;
             }
-            case "33 * * * *": {
+            case "8 * * * *": {
               const results = await runIntelligence(
                 {
                   DATABASE_URL: env.DATABASE_URL,
@@ -209,13 +231,7 @@ const worker: ExportedHandler<Env> = {
           }
         } catch (err) {
           console.error(JSON.stringify({
-            event: controller.cron === "7 * * * *"
-              ? "cluster.failed"
-              : controller.cron === "17 * * * *"
-                ? "analysis.failed"
-                : controller.cron === "33 * * * *"
-                  ? "briefing.failed"
-                  : "ingest.failed",
+            event: scheduledFailureEvent(controller.cron),
             status: "failed",
             cron: controller.cron,
             error: err instanceof Error ? err.message : String(err),

@@ -4,7 +4,7 @@
 
 This package powers the Ingest stage of the architecture (see
 [`docs/architecture.md`](../../docs/architecture.md)). The web app's
-`scheduled()` cron handler calls `runIngestForAllTopics()` every 10 minutes.
+`scheduled()` cron handler calls `runIngestForAllTopics()` every 30 minutes in production and three times a day in staging.
 
 ## Public surface
 
@@ -30,7 +30,10 @@ including when feeds return `304`; recovered content is written back in place
 and reported through `backfillAttempts`, `backfilled`, and
 `backfillFailures`. Article-page failures and content-update failures remain
 separate counters, so collection health is distinguishable from enrichment
-health. Fresh enrichment also has a per-cycle budget; excess durable rows are
+health. A failed or blocked article fetch is logged and left for a later
+backfill; it does not fail the topic run. Bloomberg, The New York Times, the
+Financial Times, and Axios are skipped outright because those hosts
+consistently refuse Worker fetches. RSS collection for them still runs. Fresh enrichment also has a per-cycle budget; excess durable rows are
 reported as `articleEnrichmentDeferred` and picked up by the next backfill.
 Backfill candidates are selected round-robin by outlet so one broken publisher
 cannot monopolize the repair budget.
@@ -71,7 +74,7 @@ filter. If every fallback is unavailable, the healthy primary result is
 retained rather than being misreported as a source failure.
 Fresh embeddings are sent in bounded batches with
 per-article fallback, and the OpenAI embedder applies timeout, `Retry-After`,
-and transient-status retries before that fallback is used. The default RSS,
-HTML, and JSON transport client allows 20 seconds per attempt and makes up to
-three attempts for transient network, rate-limit, and server failures;
-source-specific settings can tighten those bounds for slower discovery lanes.
+and transient-status retries before that fallback is used. The default RSS and JSON transport client allows 20 seconds per attempt and
+makes up to three attempts for transient network, rate-limit, and server
+failures. Article HTML uses a shorter bound: 10 seconds and two attempts.
+Source-specific settings can tighten those bounds for slower discovery lanes.

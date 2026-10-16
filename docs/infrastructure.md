@@ -51,10 +51,10 @@ flowchart LR
         end
         ROUTES --- api
         SCHED["scheduled() handler"] --> DISPATCH{"event.cron"}
-        DISPATCH -->|*/10 min| ING[ingest]
-        DISPATCH -->|hourly :07| CLU[cluster]
-        DISPATCH -->|hourly :17| ANA[analyze]
-        DISPATCH -->|hourly :33| BRI[brief]
+        DISPATCH -->|*/30 min| ING[ingest]
+        DISPATCH -->|hourly :02| CLU[cluster]
+        DISPATCH -->|hourly :05| ANA[analyze]
+        DISPATCH -->|hourly :08| BRI[brief]
     end
     ING --> DB1[(Neon)]
     CLU --> DB1

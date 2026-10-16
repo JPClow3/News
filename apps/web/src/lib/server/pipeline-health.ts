@@ -52,7 +52,8 @@ export type PipelineHealth = {
   topics: PipelineTopicHealth[];
 };
 
-export const INGEST_FRESHNESS_MS = 30 * 60 * 1_000;
+/** One 30-minute cron interval, plus slack so a slow run is not marked stale before the next tick. A missed interval still goes stale. */
+export const INGEST_FRESHNESS_MS = 45 * 60 * 1_000;
 export const INTELLIGENCE_FRESHNESS_MS = 3 * 60 * 60 * 1_000;
 
 type FeedCacheSummary = {

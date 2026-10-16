@@ -93,6 +93,41 @@ describe("createDefaultFetcher", () => {
     expect(calls).toBe(2);
   });
 
+  it("limits article HTML fetches to two attempts", async () => {
+    let calls = 0;
+    const impl: HttpFetch = async () => {
+      calls += 1;
+      return new Response("blocked", { status: 503 });
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { htmlTimeoutMs: 50 }).fetchHtml("https://www.bloomberg.com/news/articles/story"),
+    ).rejects.toThrow("fetch 503");
+    expect(calls).toBe(2);
+  });
+
+  it("aborts an article HTML fetch at the configured timeout", async () => {
+    let aborted = false;
+    const impl: HttpFetch = async (_url, init) => {
+      await new Promise<Response>((_resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("hung")), 1_000);
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          clearTimeout(timer);
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+      return new Response("late");
+    };
+
+    await expect(
+      createDefaultFetcher(impl, { htmlTimeoutMs: 30, htmlMaxAttempts: 1 }).fetchHtml("https://example.test/slow"),
+    ).rejects.toThrow(/aborted/);
+    expect(aborted).toBe(true);
+  });
+
   it("does not retry permanent HTTP failures", async () => {
     let calls = 0;
     const impl: HttpFetch = async () => {

@@ -453,6 +453,29 @@ describe("runIngestForTopic (e2e)", () => {
     expect(selectBackfillCandidates(rows, 4).map((row) => row.id)).toEqual(["a1", "b1", "c1", "a2"]);
   });
 
+  it("does not spend backfill slots on hosts that block article fetches", () => {
+    const rows = [
+      {
+        id: "nyt",
+        title: "Times report",
+        canonicalUrl: "https://www.nytimes.com/2026/08/29/world/story.html",
+        snapshotKey: null,
+        dedupeOf: null,
+        hasEmbedding: true,
+      },
+      {
+        id: "ok",
+        title: "Wire report",
+        canonicalUrl: "https://www.reuters.com/story",
+        snapshotKey: null,
+        dedupeOf: null,
+        hasEmbedding: true,
+      },
+    ];
+
+    expect(selectBackfillCandidates(rows, 4).map((row) => row.id)).toEqual(["ok"]);
+  });
+
   it("inserts unique stories, marks syndications, writes snapshots, embeds", async () => {
     const db = makeFakeDb();
     const snapshotStore = new InMemorySnapshotStore();
@@ -506,10 +529,75 @@ describe("runIngestForTopic (e2e)", () => {
       },
     );
 
-    expect(result).toMatchObject({ inserted: 1, articleFetchFailures: 1, snapshots: 0, status: "partial" });
+    expect(result).toMatchObject({ inserted: 1, articleFetchFailures: 1, snapshots: 0, status: "ok" });
     expect(db.state.articles[0]?.snapshotKey).toBeNull();
     expect(db.state.articles[0]?.excerpt).toContain("Publisher excerpt retained");
     expect(snapshotStore.size()).toBe(0);
+  });
+
+  it("skips paywalled article hosts without failing the run or retrying them", async () => {
+    const db = makeFakeDb();
+    const requested: string[] = [];
+    const feed = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item>
+        <title>Ukraine officials publish an open wire update</title>
+        <link>https://www.reuters.com/world/europe/open-wire</link>
+        <pubDate>Sat, 29 Aug 2026 12:00:00 +0000</pubDate>
+        <description>Open wire excerpt retained for the evidence record.</description>
+      </item>
+      <item>
+        <title>Ukraine markets react in a paywalled report</title>
+        <link>https://www.bloomberg.com/news/articles/ukraine-markets</link>
+        <pubDate>Sat, 29 Aug 2026 12:05:00 +0000</pubDate>
+        <description>Paywalled feed excerpt is enough to keep the headline without fetching the article.</description>
+      </item>
+      <item>
+        <title>Ukraine policy desk files a subscriber note</title>
+        <link>https://www.ft.com/content/ukraine-policy</link>
+        <pubDate>Sat, 29 Aug 2026 12:06:00 +0000</pubDate>
+        <description>Another subscriber excerpt that should not be fetched as HTML.</description>
+      </item>
+    </channel></rss>`;
+    const deps = {
+      db,
+      fetcher: {
+        async fetchText() { return feed; },
+        async fetchHtml(url: string) {
+          requested.push(url);
+          if (url.includes("bloomberg.com") || url.includes("ft.com") || url.includes("nytimes.com") || url.includes("axios.com")) {
+            throw new Error("publisher blocked article request");
+          }
+          return `<article><p>Open wire evidence for ${url}. Officials published enough detail to snapshot this report.</p></article>`;
+        },
+      },
+      embedder: createStubEmbedder(8),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-29T13:00:00Z"),
+    };
+    const topic = {
+      ...makeTopic(),
+      query: { rssFeeds: ["https://example.test/mixed.xml"], keywords: ["ukraine"] },
+    };
+
+    const first = await runIngestForTopic(topic, deps);
+    const second = await runIngestForTopic(topic, deps);
+
+    expect(requested).toEqual(["https://www.reuters.com/world/europe/open-wire"]);
+    expect(first).toMatchObject({
+      status: "ok",
+      inserted: 3,
+      articleFetchFailures: 0,
+      articleFetchesSkipped: 2,
+      snapshots: 1,
+    });
+    expect(first.errors).not.toEqual(expect.arrayContaining([expect.stringMatching(/bloomberg|ft\.com/)]));
+    expect(second).toMatchObject({
+      status: "ok",
+      inserted: 0,
+      articleFetchesSkipped: 0,
+      articleFetchFailures: 0,
+      backfillAttempts: 0,
+    });
   });
 
   it("reserves all headlines before bounded article enrichment begins", async () => {
@@ -1835,7 +1923,7 @@ describe("runIngestForTopic (e2e)", () => {
     );
 
     expect(result).toMatchObject({
-      status: "partial",
+      status: "ok",
       fetched: 1,
       inserted: 1,
       embedded: 1,
