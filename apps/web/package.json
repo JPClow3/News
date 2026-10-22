@@ -41,7 +41,7 @@
     "@cloudflare/workers-types": "^4.20260702.1",
     "@eslint/eslintrc": "^3.3.0",
     "@news/tsconfig": "workspace:*",
-    "@opennextjs/cloudflare": "~1.19.11",
+    "@opennextjs/cloudflare": "1.20.13",
     "@playwright/test": "^1.52.0",
     "@serwist/next": "^9.1.1",
     "@tailwindcss/postcss": "^4.1.7",
@@ -54,6 +54,6 @@
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4",
-    "wrangler": "^4.125.0"
+    "wrangler": "4.151.3"
   }
 }
