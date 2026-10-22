@@ -1,12 +1,8 @@
 name: Deploy
 
-# Staging: every push to main (after CI).
-# Production: manual approval or version tag.
+# Manual emergency fallback. Cloudflare Workers Builds owns automatic main releases.
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       environment:
