@@ -1,7 +1,11 @@
 /**
- * Server-only database access. The web app reads from Neon when
- * `DATABASE_URL` is set, otherwise it returns null and callers should
- * fall back to mock data.
+ * Server-only database access. The web app reads from Postgres when a
+ * connection string is available (Hyperdrive in Workers, or DATABASE_URL
+ * locally), otherwise it returns null and callers should fall back to mock
+ * data.
+ *
+ * Clients are created per call: Hyperdrive owns the upstream pool, so caching
+ * a postgres.js client at isolate/module scope is unnecessary and harmful.
  *
  * This module is intentionally small — it exposes the persisted reads that
  * the topic page, catalog, and pipeline triggers need today.
@@ -12,17 +16,10 @@ import { createDb, type Database } from "@news/db";
 import * as schema from "@news/db/schema";
 import { analysisSchema, type Analysis, type SourceKind } from "@news/core";
 
-let cached: Database | null = null;
-let cachedUrl: string | null = null;
-
 export function getDb(databaseUrl?: string): Database | null {
   const url = databaseUrl ?? process.env.DATABASE_URL;
   if (!url) return null;
-  if (!cached || cachedUrl !== url) {
-    cached = createDb(url);
-    cachedUrl = url;
-  }
-  return cached;
+  return createDb(url);
 }
 
 export type TopicListItem = {

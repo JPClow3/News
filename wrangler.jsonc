@@ -62,5 +62,13 @@
     "SENTRY_ENVIRONMENT": "production",
     "LOG_LEVEL": "info",
     "LLM_MODEL": "gpt-5-mini"
-  }
+  },
+  // Keep in sync with apps/web/wrangler.jsonc — Neon via Hyperdrive.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "70ad4a7daf1f4ba6bf6c3aa0b79a20e0",
+      "localConnectionString": "postgresql://news:news@localhost:5432/news"
+    }
+  ]
 }

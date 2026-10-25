@@ -1,17 +1,16 @@
 /**
- * Node-only database driver used by local integration checks.
+ * Node-only database helper used by local integration checks.
  *
- * The application driver in `index.ts` uses Neon HTTP for Cloudflare Worker
- * compatibility. A local Postgres service speaks the native protocol, so CI
- * and Docker smoke checks use postgres-js without pulling a Node socket driver
- * into the Worker bundle.
+ * Shares the same postgres.js + drizzle driver as the Worker path
+ * (`createDb` in `index.ts`), and exposes an explicit `close()` so smoke
+ * scripts can shut down the socket pool cleanly.
  */
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "./schema";
 
 export function createNodeDb(connectionString: string) {
-  const client = postgres(connectionString, { max: 1 });
+  const client = postgres(connectionString, { max: 1, prepare: false });
   return {
     db: drizzle(client, { schema }),
     close: () => client.end({ timeout: 5 }),

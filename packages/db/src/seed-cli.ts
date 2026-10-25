@@ -20,10 +20,14 @@ async function main() {
   }
 
   const db = createDb(url);
-  const result = await seedDatabase(db);
-  console.log(
-    `Seeded ${result.outlets} outlets and ${result.topics} topics.`,
-  );
+  try {
+    const result = await seedDatabase(db);
+    console.log(
+      `Seeded ${result.outlets} outlets and ${result.topics} topics.`,
+    );
+  } finally {
+    await db.$client.end({ timeout: 5 });
+  }
 }
 
 main().catch((err) => {

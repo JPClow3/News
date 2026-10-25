@@ -543,8 +543,9 @@ async function clusterTopic(
     try {
       let eventId = primary?.id;
       if (eventId) {
-        await db.batch([
-          db
+        // postgres-js supports interactive transactions (unlike neon-http's batch API).
+        await db.transaction(async (tx) => {
+          await tx
             .update(schema.events)
             .set({
               title: eventTitle,
@@ -555,16 +556,16 @@ async function clusterTopic(
               coverageRight: coverage?.right ?? null,
               isMajor,
             })
-            .where(eq(schema.events.id, eventId)),
-          db.delete(schema.eventArticles).where(eq(schema.eventArticles.eventId, eventId)),
-          db.insert(schema.eventArticles).values(
+            .where(eq(schema.events.id, eventId));
+          await tx.delete(schema.eventArticles).where(eq(schema.eventArticles.eventId, eventId));
+          await tx.insert(schema.eventArticles).values(
             members.map((article) => ({
               eventId,
               articleId: article.id,
               similarity: cluster.similarities[article.id] ?? null,
             })),
-          ),
-        ]);
+          );
+        });
       } else {
         const inserted = await db
           .insert(schema.events)
@@ -1139,38 +1140,35 @@ async function briefTopic(
       independentIds,
     );
 
-    const updateBriefing = (briefingId: string) => db
-      .update(schema.briefings)
-      .set({
-        situationMd: draft.situationMd,
-        modelId: draft.modelId,
-        promptVersion: draft.promptVersion,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.briefings.id, briefingId));
-    const deleteDeltas = (briefingId: string) => db
-      .delete(schema.deltas)
-      .where(eq(schema.deltas.briefingId, briefingId));
-    const insertDeltas = (briefingId: string) => db
-      .insert(schema.deltas)
-      .values(
-        draft.deltas.map((delta) => ({
-          briefingId,
-          direction: delta.direction,
-          statement: delta.statement,
-          sourceArticleIds: delta.sourceArticleIds,
-          rank: delta.rank,
-        })),
-      );
     const replaceExistingBriefing = async (briefingId: string): Promise<void> => {
-      if (draft.deltas.length > 0) {
-        await db.batch([updateBriefing(briefingId), deleteDeltas(briefingId), insertDeltas(briefingId)]);
-      } else {
-        await db.batch([updateBriefing(briefingId), deleteDeltas(briefingId)]);
-      }
+      // Interactive transaction keeps situation + delta replacement atomic
+      // (postgres-js; neon-http previously used db.batch for the same guarantee).
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.briefings)
+          .set({
+            situationMd: draft.situationMd,
+            modelId: draft.modelId,
+            promptVersion: draft.promptVersion,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.briefings.id, briefingId));
+        await tx.delete(schema.deltas).where(eq(schema.deltas.briefingId, briefingId));
+        if (draft.deltas.length > 0) {
+          await tx.insert(schema.deltas).values(
+            draft.deltas.map((delta) => ({
+              briefingId,
+              direction: delta.direction,
+              statement: delta.statement,
+              sourceArticleIds: delta.sourceArticleIds,
+              rank: delta.rank,
+            })),
+          );
+        }
+      });
     };
 
-    // Most refreshes update the current day's row. Neon HTTP's batch API
+    // Most refreshes update the current day's row. The transaction above
     // executes these statements atomically, so a failed delta replacement
     // cannot leave a new situation paired with old or missing deltas.
     const currentBriefingId = previous?.briefingDate === briefingDate ? previous.id : null;
@@ -1196,7 +1194,18 @@ async function briefTopic(
       if (inserted[0]?.id) {
         try {
           if (draft.deltas.length > 0) {
-            await db.batch([deleteDeltas(candidateId), insertDeltas(candidateId)]);
+            await db.transaction(async (tx) => {
+              await tx.delete(schema.deltas).where(eq(schema.deltas.briefingId, candidateId));
+              await tx.insert(schema.deltas).values(
+                draft.deltas.map((delta) => ({
+                  briefingId: candidateId,
+                  direction: delta.direction,
+                  statement: delta.statement,
+                  sourceArticleIds: delta.sourceArticleIds,
+                  rank: delta.rank,
+                })),
+              );
+            });
           }
         } catch (deltaError) {
           // This id was inserted by this execution, so cleanup cannot remove

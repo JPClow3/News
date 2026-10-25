@@ -1,10 +1,12 @@
 # @news/db — Signal Ledger data layer
 
-> Drizzle ORM schema, Neon PostgreSQL HTTP client, and pgvector HNSW vector index definitions.
+> Drizzle ORM schema, postgres.js TCP client (Cloudflare Hyperdrive on Workers), and pgvector HNSW vector index definitions.
 
 ## Overview
 
-`@news/db` defines the complete relational and vector database model for the platform. It uses Drizzle ORM configured for edge environments using `@neondatabase/serverless` over HTTPS.
+`@news/db` defines the complete relational and vector database model for the platform. It uses Drizzle ORM with `postgres.js` over TCP. On Cloudflare Workers the connection string comes from the `HYPERDRIVE` binding (`env.HYPERDRIVE.connectionString`); local seeds, migrations, and Docker smoke checks continue to use `DATABASE_URL`.
+
+Create a client per Worker request (or scheduled invocation). Hyperdrive owns the upstream pool — do not cache a postgres.js client at isolate/module scope.
 
 ## Database Entities
 
@@ -29,7 +31,9 @@
 ```typescript
 import { createDb, topics, briefings, articles } from "@news/db";
 
-const db = createDb(process.env.DATABASE_URL!);
+// Workers: env.HYPERDRIVE.connectionString (preferred)
+// Local tooling: process.env.DATABASE_URL
+const db = createDb(connectionString);
 
 // Query topic overview
 const topic = await db.query.topics.findFirst({

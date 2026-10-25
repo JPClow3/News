@@ -7,12 +7,17 @@
 //   Local preview: pnpm --filter @news/web preview:cf (or `pnpm preview:cf`)
 //
 // Secrets required per environment (set via `wrangler secret put <NAME> [--env staging]`):
-//   - DATABASE_URL: Neon PostgreSQL connection string with SSL
+//   - DATABASE_URL: optional fallback Neon connection string (Hyperdrive is preferred)
 //   - OPENAI_API_KEY: optional for source collection; enables embeddings and
 //     provider-backed analysis/briefing
 //   - NEWS_API_KEY: optional broad discovery API key; curated RSS remains active without it
 //   - CRON_SECRET: required to protect manual ingest endpoint requests
 //   - SENTRY_DSN: (optional) Sentry project DSN
+//
+// Database access uses the HYPERDRIVE binding (news-hyperdrive → Neon news project).
+// Local `wrangler dev` uses localConnectionString (override with
+// CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE). Seeds/migrations
+// still use DATABASE_URL outside the Worker.
 //
 // Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
 {
@@ -69,6 +74,15 @@
     "LOG_LEVEL": "info",
     "LLM_MODEL": "gpt-5-mini"
   },
+  // Neon via Cloudflare Hyperdrive (TCP). Prefer env.HYPERDRIVE.connectionString
+  // over a DATABASE_URL secret in Worker code.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "70ad4a7daf1f4ba6bf6c3aa0b79a20e0",
+      "localConnectionString": "postgresql://news:news@localhost:5432/news"
+    }
+  ],
   "env": {
     // Staging environment
     // Deploy with: pnpm deploy:staging
@@ -101,6 +115,14 @@
           "binding": "SNAPSHOT_BUCKET",
           "bucket_name": "news-snapshots-staging",
           "preview_bucket_name": "news-snapshots-preview"
+        }
+      ],
+      // Named envs do not inherit top-level bindings; mirror Hyperdrive here.
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE",
+          "id": "70ad4a7daf1f4ba6bf6c3aa0b79a20e0",
+          "localConnectionString": "postgresql://news:news@localhost:5432/news"
         }
       ]
     }

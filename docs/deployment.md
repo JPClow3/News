@@ -71,7 +71,7 @@ flowchart TD
 
     PWA -->|"HTTPS"| CF_EDGE
     PWA -.->|"Local / Parity"| DOCKER_WEB
-    WORKER -->|"HTTPS (@neondatabase/serverless)"| NEON
+    WORKER -->|"TCP via Hyperdrive (postgres.js)"| NEON
     WORKER -->|"Outbound Fetch"| LLM
     WORKER -->|"Outbound Fetch"| FEEDS
     DOCKER_WEB -->|"TCP (Drizzle ORM)"| DOCKER_DB
@@ -122,10 +122,12 @@ Verify buckets in your Cloudflare dashboard under **R2 Object Storage**.
 
 Non-secret variables reside in `apps/web/wrangler.jsonc`. Secrets must **never** be checked into Git and are injected directly into Cloudflare's encrypted key-value store:
 
+Workers reach Neon through the `HYPERDRIVE` binding (`news-hyperdrive`, id `70ad4a7daf1f4ba6bf6c3aa0b79a20e0`) declared in both `apps/web/wrangler.jsonc` and the root `wrangler.jsonc`. Runtime code prefers `env.HYPERDRIVE.connectionString` and only falls back to a `DATABASE_URL` secret. Seeds, migrations, and Docker smoke checks still need `DATABASE_URL` locally.
+
 ```bash
 # ── Staging Secrets
-pnpm --filter @news/web exec wrangler secret put DATABASE_URL --env staging
-# Enter: postgresql://<user>:<pass>@<neon-staging-endpoint>.neon.tech/news?sslmode=require
+# DATABASE_URL is optional once Hyperdrive is bound; keep it only as a fallback.
+# pnpm --filter @news/web exec wrangler secret put DATABASE_URL --env staging
 
 pnpm --filter @news/web exec wrangler secret put SENTRY_DSN --env staging
 pnpm --filter @news/web exec wrangler secret put OPENAI_API_KEY --env staging
@@ -133,8 +135,7 @@ pnpm --filter @news/web exec wrangler secret put NEWS_API_KEY --env staging # op
 pnpm --filter @news/web exec wrangler secret put CRON_SECRET --env staging
 
 # ── Production Secrets
-pnpm --filter @news/web exec wrangler secret put DATABASE_URL
-# Enter: postgresql://<user>:<pass>@<neon-prod-endpoint>.neon.tech/news?sslmode=require
+# pnpm --filter @news/web exec wrangler secret put DATABASE_URL
 
 pnpm --filter @news/web exec wrangler secret put SENTRY_DSN
 pnpm --filter @news/web exec wrangler secret put OPENAI_API_KEY
@@ -437,8 +438,9 @@ pnpm --filter @news/web exec wrangler tail --env staging
 
 ### 2. Database Connection Fails on Cloudflare Workers
 
-- Ensure you are using the `@neondatabase/serverless` HTTP driver (`createDb()` in `packages/db`), not a standard TCP connection pooler that requires raw sockets.
-- Verify `?sslmode=require` is appended to `DATABASE_URL`.
+- Confirm the `HYPERDRIVE` binding is present for both `news` and `news-staging` and points at config `70ad4a7daf1f4ba6bf6c3aa0b79a20e0`.
+- Workers use `postgres.js` over Hyperdrive (`createDb(env.HYPERDRIVE.connectionString)`). Do not cache the client at isolate scope.
+- For local `wrangler dev`, set `localConnectionString` or `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`. Seeds/migrations still need `DATABASE_URL`.
 
 ### 3. OpenNext Build Fails on Windows
 

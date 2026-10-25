@@ -243,7 +243,7 @@ liveness check.
 Three distinct layers — never mix them:
 
 1. **Wrangler vars** (non-secret, per-env, in `wrangler.jsonc`): `NEXT_PUBLIC_APP_URL`, `SENTRY_ENVIRONMENT`, `LOG_LEVEL`.
-2. **Worker secrets** (`wrangler secret put NAME --env staging|production`): `DATABASE_URL`, `OPENAI_API_KEY`, `CRON_SECRET`, optional `NEWS_API_KEY`, and optional `SENTRY_DSN`. Never in git.
+2. **Worker bindings / secrets**: `HYPERDRIVE` (Wrangler binding to `news-hyperdrive`) supplies the Worker DB URL. Optional fallback secret `DATABASE_URL`, plus `OPENAI_API_KEY`, `CRON_SECRET`, optional `NEWS_API_KEY`, and optional `SENTRY_DSN` via `wrangler secret put`. Never commit secrets. Local seeds/migrations still use `DATABASE_URL` in `.env`.
 3. **Local `.env`** (git-ignored, see `.env.example`): mirrors the same names for `pnpm dev`; docker compose injects its own values.
 
 Rotation runbook: create the new secret with `wrangler secret put` → deploy (vars are encrypted per-version) → verify via Sentry/logs → revoke old value at the provider.
