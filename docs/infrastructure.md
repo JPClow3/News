@@ -16,7 +16,8 @@ flowchart TB
         CRON --> WORKER
         WORKER --> ASSETS[("Static assets<br/>SSR cache")]
         WORKER --> R2[("R2: SNAPSHOT_BUCKET")]
-        WORKER --> NEON[("Neon Postgres<br/>+ pgvector")]
+        WORKER --> HD["Hyperdrive<br/>news-hyperdrive"]
+        HD --> NEON[("Neon Postgres<br/>+ pgvector")]
         DO[Queues / DO<br/>future] -.optional.-> WORKER
     end
 
@@ -68,7 +69,7 @@ Workers with assets is the successor to Pages: one deployable, cron triggers, gr
 
 ## Neon Postgres + pgvector
 
-Serverless Postgres accessed over HTTP via `@neondatabase/serverless` — no connection pooler needed from Workers, and scale-to-zero keeps dev branches free.
+Serverless Postgres reached from Workers through Cloudflare Hyperdrive (`HYPERDRIVE` binding → config `news-hyperdrive`) using the `postgres.js` TCP driver. Hyperdrive keeps warm connections to Neon's direct (non-pooler) host; the Worker creates a short-lived client per request from `env.HYPERDRIVE.connectionString`. Local seeds, Drizzle migrations, and Docker smoke checks still use `DATABASE_URL` directly. Neon scale-to-zero keeps idle branches cheap.
 
 ```mermaid
 flowchart LR
@@ -77,8 +78,9 @@ flowchart LR
         STG[staging branch<br/>copy-on-write clone of main]
         FEAT[feature branches<br/>short-lived clones]
     end
-    WK1["news-web Worker<br/>(prod env)"] -->|HTTPS driver| PROD
-    WK2["news-web-staging Worker"] -->|HTTPS driver| STG
+    WK1["news Worker<br/>(prod)"] -->|HYPERDRIVE TCP| HD[news-hyperdrive]
+    WK2["news-staging Worker"] -->|HYPERDRIVE TCP| HD
+    HD -->|direct host| PROD
     MIG["pnpm db:generate / db:push<br/>(CI or local)"] -->|targets DATABASE_URL| STG
     MIG -->|after staging soak| PROD
 

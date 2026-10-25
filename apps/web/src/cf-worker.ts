@@ -28,6 +28,7 @@
 import openNextHandler from "../.open-next/worker.js";
 import { runIngest } from "./lib/server/ingest";
 import { runIntelligence, type IntelligenceResult } from "./lib/server/intelligence";
+import { resolveDatabaseUrl } from "./lib/server/runtime-env";
 
 // Keep the Durable Object classes exported by the generated OpenNext worker
 // visible from this custom entry point so Wrangler can bind and migrate them.
@@ -36,6 +37,7 @@ import { runIntelligence, type IntelligenceResult } from "./lib/server/intellige
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "../.open-next/worker.js";
 
 export type Env = {
+  HYPERDRIVE?: Hyperdrive;
   DATABASE_URL?: string;
   OPENAI_API_KEY?: string;
   NEWS_API_KEY?: string;
@@ -45,6 +47,13 @@ export type Env = {
   ASSETS?: Fetcher;
   WORKER_SELF_REFERENCE?: Fetcher;
 };
+
+function databaseUrlFromEnv(env: Env): string | undefined {
+  return resolveDatabaseUrl({
+    hyperdrive: env.HYPERDRIVE,
+    databaseUrl: env.DATABASE_URL,
+  });
+}
 
 const INTELLIGENCE_CRONS = {
   "2 * * * *": "cluster",
@@ -92,7 +101,7 @@ const worker: ExportedHandler<Env> = {
             case "0 14 * * *":
             case "0 20 * * *": {
               const results = await runIngest({
-                DATABASE_URL: env.DATABASE_URL,
+                DATABASE_URL: databaseUrlFromEnv(env),
                 OPENAI_API_KEY: env.OPENAI_API_KEY,
                 NEWS_API_KEY: env.NEWS_API_KEY,
                 SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
@@ -183,7 +192,7 @@ const worker: ExportedHandler<Env> = {
             case "2 * * * *": {
               const results = await runIntelligence(
                 {
-                  DATABASE_URL: env.DATABASE_URL,
+                  DATABASE_URL: databaseUrlFromEnv(env),
                   LLM_MODEL: env.LLM_MODEL,
                 },
                 "cluster",
@@ -197,7 +206,7 @@ const worker: ExportedHandler<Env> = {
             case "5 * * * *": {
               const results = await runIntelligence(
                 {
-                  DATABASE_URL: env.DATABASE_URL,
+                  DATABASE_URL: databaseUrlFromEnv(env),
                   OPENAI_API_KEY: env.OPENAI_API_KEY,
                   LLM_MODEL: env.LLM_MODEL,
                   SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
@@ -213,7 +222,7 @@ const worker: ExportedHandler<Env> = {
             case "8 * * * *": {
               const results = await runIntelligence(
                 {
-                  DATABASE_URL: env.DATABASE_URL,
+                  DATABASE_URL: databaseUrlFromEnv(env),
                   OPENAI_API_KEY: env.OPENAI_API_KEY,
                   LLM_MODEL: env.LLM_MODEL,
                   SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,

@@ -64,7 +64,8 @@ From the repository root, `pnpm audit:feeds` checks every configured seed
 topic feed with bounded retries and the same RSS parser/headers used by the
 ingest worker. It exits non-zero when a configured source cannot be parsed.
 
-When `DATABASE_URL` is configured, `/` and `/topic/[slug]` load recent articles
+When a database connection is available (Hyperdrive on Workers, or
+`DATABASE_URL` locally), `/` and `/topic/[slug]` load recent articles
 and outlet baselines from Postgres during the request. Development and test
 runs may use the fixture data in `src/lib/mock-data.ts`; production fails
 closed with a live-data-unavailable state when the database is missing. The

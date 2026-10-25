@@ -9,6 +9,24 @@ export type RuntimeBindings = {
   SNAPSHOT_BUCKET?: unknown;
 };
 
+type HyperdriveBinding = {
+  connectionString?: string;
+};
+
+/**
+ * Prefer Hyperdrive's connection string when the Worker binding is present,
+ * then fall back to a DATABASE_URL secret / process env (local tooling).
+ */
+export function resolveDatabaseUrl(options: {
+  hyperdrive?: HyperdriveBinding | null;
+  databaseUrl?: string | null;
+}): string | undefined {
+  const fromHyperdrive = options.hyperdrive?.connectionString?.trim();
+  if (fromHyperdrive) return fromHyperdrive;
+  const fromSecret = options.databaseUrl?.trim();
+  return fromSecret || undefined;
+}
+
 /**
  * Resolve secrets and vars from both local Node development and the
  * Cloudflare request context. Worker bindings are not guaranteed to appear in
@@ -30,8 +48,11 @@ export function getRuntimeBindings(): RuntimeBindings {
     const env = context?.env;
     if (!env) return bindings;
 
-    bindings.DATABASE_URL =
-      (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL;
+    bindings.DATABASE_URL = resolveDatabaseUrl({
+      hyperdrive: env.HYPERDRIVE as HyperdriveBinding | undefined,
+      databaseUrl:
+        (env.DATABASE_URL as string | undefined) ?? bindings.DATABASE_URL,
+    });
     bindings.OPENAI_API_KEY =
       (env.OPENAI_API_KEY as string | undefined) ?? bindings.OPENAI_API_KEY;
     bindings.NEWS_API_KEY =

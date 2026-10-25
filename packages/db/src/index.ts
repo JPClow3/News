@@ -1,12 +1,27 @@
-import { drizzle } from "drizzle-orm/neon-http";
-import { neon } from "@neondatabase/serverless";
+import postgres from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "./schema";
 import { SEED_OUTLETS, SEED_TOPICS, type SeedOutlet } from "./seed";
 
 export type Database = ReturnType<typeof createDb>;
 
+/**
+ * Create a Drizzle client over postgres.js (TCP).
+ *
+ * On Cloudflare Workers, pass `env.HYPERDRIVE.connectionString`. Hyperdrive
+ * owns the connection pool, so callers should create a client per request
+ * (or per scheduled invocation) rather than caching one at isolate scope.
+ *
+ * Local tooling (seeds, drizzle-kit, Docker smoke) continues to pass
+ * `DATABASE_URL` directly.
+ */
 export function createDb(connectionString: string) {
-  const client = neon(connectionString);
+  const client = postgres(connectionString, {
+    // Keep Worker concurrent outbound sockets small; Hyperdrive pools upstream.
+    max: 5,
+    // Fine with Hyperdrive: we do not rely on statement caching here.
+    prepare: false,
+  });
   return drizzle(client, { schema });
 }
 
