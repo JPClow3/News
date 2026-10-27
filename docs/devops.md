@@ -77,10 +77,12 @@ flowchart LR
 
 Runs on every pull request and push to `main`. Four parallel jobs:
 
-1. **quality** — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`, and a production data-boundary smoke with no database or fixture opt-in.
-2. **e2e** — Playwright chromium with browser cache; uploads `playwright-report/` artifact on failure.
-3. **database-smoke** — starts pgvector Postgres, applies committed migrations, checks the same database/schema probe used by `/api/health/ready`, seeds the catalog, and runs a real collection persistence smoke through the native database adapter.
-4. **docker** — builds the production image with GHA cache to catch Dockerfile regressions.
+1. **quality** (20 minute cap) — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`, and a production data-boundary smoke with no database or fixture opt-in.
+2. **e2e** (20 minute cap) — Playwright chromium with browser cache; uploads `playwright-report/` artifact on failure.
+3. **database-smoke** (15 minute cap) — starts pgvector Postgres, applies committed migrations, checks the same database/schema probe used by `/api/health/ready`, seeds the catalog, and runs a real collection persistence smoke through the native database adapter.
+4. **docker** (20 minute cap) — builds the production image with GHA cache to catch Dockerfile regressions. It does not install pnpm on the runner.
+
+The three Node jobs each restore the same `actions/setup-node` pnpm store cache (`cache: pnpm`, keyed by `pnpm-lock.yaml`) and install with `--prefer-offline`. A cache hit links packages from that store instead of downloading them again. The jobs stay parallel; copying `node_modules` between them would be larger than the store restore. Docker keeps its own image-layer cache.
 
 ### deploy.yml — continuous delivery
 
