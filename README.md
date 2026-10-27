@@ -33,8 +33,7 @@ pnpm audit:feeds
 - The canonical Worker configuration is [`apps/web/wrangler.jsonc`](apps/web/wrangler.jsonc).
 - Production uses the existing `news` Worker; staging uses `news-staging`.
   These are infrastructure identifiers for the Signal Ledger deployment.
-- `/api/health` is a liveness check and `/api/health/ready` verifies database and
-  snapshot-storage readiness.
-- Ingestion runs every 30 minutes, with hourly clustering, analysis, and briefing jobs grouped just after the top of the hour. Staging ingests three times a day and does not schedule the hourly jobs. Accounts, richer comparisons, and offline data remain staged in [`docs/gap-plan.md`](docs/gap-plan.md).
+- `/api/health` is a liveness check. `/api/health/ready` checks that the database and snapshot bindings are configured and does not open Postgres unless `?deep=1` is set.
+- Ingestion runs hourly, with clustering, analysis, and briefing grouped a few minutes later so they share that wake. Staging ingests three times a day and does not schedule the hourly jobs. Accounts, richer comparisons, and offline data remain staged in [`docs/gap-plan.md`](docs/gap-plan.md).
 
 More detail is in [`apps/web/README.md`](apps/web/README.md) and [`docs/deployment.md`](docs/deployment.md).

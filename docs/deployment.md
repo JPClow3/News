@@ -316,10 +316,11 @@ Response:
 
 Docker Compose and container orchestrators (Kubernetes, AWS ECS, Nomad, Coolify) use this endpoint to detect unrecoverable panics and restart unhealthy workers automatically.
 
-Use `/api/health/ready` for traffic admission: it returns `503` until the
-configured database responds to a probe and the `SNAPSHOT_BUCKET` binding is
-available for durable collection. The response also exposes whether optional
-OpenAI intelligence enrichment is configured.
+Use `/api/health/ready` for traffic admission. The default response returns
+`503` until a database connection string and the `SNAPSHOT_BUCKET` binding are
+configured, and it does not open a Postgres connection. Add `?deep=1` when an
+operator needs the live database and schema probe. The response also exposes
+whether optional OpenAI intelligence enrichment is configured.
 
 ---
 
@@ -388,21 +389,23 @@ Cron triggers configured in `apps/web/wrangler.jsonc`:
 
 | Trigger Schedule | Stage | Description | Failure Handling |
 |---|---|---|---|
-| `*/30 * * * *` | **Ingest** | Scrapes active topic RSS/APIs → R2 snapshots → dedupe → optional vector embeddings | Retries on next tick; a blocked article page is logged and skipped. Source evidence is retained even when optional enrichment is unavailable |
+| `0 * * * *` | **Ingest** | Scrapes active topic RSS/APIs → R2 snapshots → dedupe → optional vector embeddings | Retries on next tick; a blocked article page is logged and skipped. Source evidence is retained even when optional enrichment is unavailable |
 | `2 * * * *` | **Cluster** | pgvector-backed cosine-similarity grouping in a 48h sliding window with durable event memberships | Failed clusters remain visible until the next successful refresh; stage outcome is recorded in `intelligence_runs` |
 | `5 * * * *` | **Analyze** | LLM scoring and source-quality panels from R2 evidence | Failed analyses are retained as versioned audit rows; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
 | `8 * * * *` | **Brief** | Evidence-linked situation summary and delta calculations | Failed generation leaves the last successful briefing untouched; stage and provider attempts are recorded in `intelligence_runs` / `intelligence_attempts` |
 
-Production places cluster, analyze, and brief a few minutes after the top-of-hour ingest so they share one Neon wake. Neon suspends after about five idle minutes, and the previous 10-minute ingest plus three separated hourly jobs kept compute up all day. Staging (`news-staging`) does not run those hourly jobs. It ingests at 08:00, 14:00, and 20:00 UTC only.
+Production places cluster, analyze, and brief a few minutes after the hourly ingest so they share one Neon wake. Neon suspends after about five idle minutes. A 30-minute ingest fired again after that idle window and kept compute up; ingest is hourly. Staging (`news-staging`) does not run those hourly jobs. It ingests at 08:00, 14:00, and 20:00 UTC only. Do not deploy `news-staging` as part of a production cost change.
 
 ---
 
-The `/api/health/pipeline` endpoint is suitable for an external monitor. It
-returns a per-topic summary of ingest and intelligence freshness from the
-durable run ledgers, plus transport/cache status for every configured RSS/Atom
-or News API collection lane. Source entries are classified as `ok`, `failed`,
-`stale`, or `missing`, and raw cached error text is not exposed. The endpoint responds with
-`503` when a pipeline stage is missing, stale, interrupted, partial, or failed.
+`/api/health/pipeline?deep=1` is the external monitor. The default URL does not
+open Postgres. The deep probe returns a per-topic summary of ingest and
+intelligence freshness from the durable run ledgers, plus transport/cache
+status for every configured RSS/Atom or News API collection lane, and caches
+that response for 15 minutes. Source entries are classified as `ok`, `failed`,
+`stale`, or `missing`, and raw cached error text is not exposed. The deep
+response is `503` when a pipeline stage is missing, stale, interrupted,
+partial, or failed. Poll it no more often than that cache window.
 `/api/health/ready` is the collection readiness probe; its `intelligence` and
 `discovery` checks are informational because curated extraction can continue
 without the optional OpenAI or News API keys.

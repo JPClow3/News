@@ -2,7 +2,12 @@ import type { MockArticle, RichTopic } from "@/lib/mock-data";
 import { getExactTopicBySlug } from "@/lib/mock-data";
 import { buildExtractiveDigest } from "@news/briefing";
 import { getTopicBySlug, getTopicIntelligence, listArticlesForTopic } from "./db";
+import { readThroughJson } from "./read-cache";
 import { getRuntimeBindings } from "./runtime-env";
+
+/** One page of recent reports. Older rows stay in Postgres until a later page asks for them. */
+export const TOPIC_PAGE_ARTICLE_LIMIT = 100;
+const TOPIC_VIEW_CACHE_SECONDS = 90;
 
 export type TopicViewData = {
   topic: RichTopic;
@@ -129,14 +134,28 @@ function toLiveArticle(
   };
 }
 
+const topicLoads = new Map<string, Promise<TopicViewLoadResult>>();
+
 /**
  * Load the topic page from Postgres when configured. Returning a tagged result
  * lets pages keep the intentional mock fallback for local demos while making
  * a configured database with no matching topic observable to the caller.
+ *
+ * Metadata and the page render share one in-flight load. A short edge cache
+ * absorbs repeat navigations so they do not each wake Neon.
  */
-export async function loadTopicViewData(
-  slug: string,
-): Promise<TopicViewLoadResult> {
+export function loadTopicViewData(slug: string): Promise<TopicViewLoadResult> {
+  const existing = topicLoads.get(slug);
+  if (existing) return existing;
+  const load = readThroughJson(`topic-view:${slug}`, TOPIC_VIEW_CACHE_SECONDS, () => loadTopicViewDataUncached(slug))
+    .finally(() => {
+      if (topicLoads.get(slug) === load) topicLoads.delete(slug);
+    });
+  topicLoads.set(slug, load);
+  return load;
+}
+
+async function loadTopicViewDataUncached(slug: string): Promise<TopicViewLoadResult> {
   const { DATABASE_URL } = getRuntimeBindings();
   if (!DATABASE_URL) {
     // Fixture data is useful for local development and deterministic browser
@@ -152,7 +171,11 @@ export async function loadTopicViewData(
   const databaseTopic = await getTopicBySlug(slug, DATABASE_URL);
   if (!databaseTopic) return { source: "database", data: null };
 
-  const rows = await listArticlesForTopic(databaseTopic.id, { sinceHours: 168, limit: 500 }, DATABASE_URL);
+  const rows = await listArticlesForTopic(
+    databaseTopic.id,
+    { sinceHours: 168, limit: TOPIC_PAGE_ARTICLE_LIMIT },
+    DATABASE_URL,
+  );
   const intelligence = await getTopicIntelligence(
     databaseTopic.id,
     rows.map((row) => row.id),

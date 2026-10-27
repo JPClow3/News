@@ -125,7 +125,7 @@ Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worke
 
 | Cron (UTC) | Pipeline | Work |
 |---|---|---|
-| `*/30 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
+| `0 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
 | `2 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
 | `5 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
 | `8 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
@@ -226,17 +226,19 @@ failed instead of acknowledging a no-op. Partial runs remain available for
 the next cycle and are surfaced through the run ledger and pipeline health
 probe.
 
-The `/api/health/pipeline` probe is the operational freshness signal. It reads
-the latest durable run for each active topic and reports `ok` only when ingest
-is fresh within 45 minutes and each downstream stage is fresh within three
-hours. It also reports the transport/cache state of every configured RSS/Atom
-or News API collection lane (`ok`, `failed`, `stale`, or `missing`) without
-returning raw error text. A recent `running` row is reported as running; an old
-one is reported as interrupted. A topic with no transport-healthy configured
-collection lane also degrades the aggregate result, while one failed source
-remains non-fatal when an alternate is healthy. The endpoint returns `503` for
-any degraded or unavailable stage, while `/api/health` remains an unconditional
-liveness check.
+`/api/health/pipeline?deep=1` is the operational freshness signal. The default
+pipeline URL does not open Postgres. The deep probe reads the latest durable
+run for each active topic and reports `ok` only when ingest is fresh within 90
+minutes and each downstream stage is fresh within three hours. It also reports
+the transport/cache state of every configured RSS/Atom or News API collection
+lane (`ok`, `failed`, `stale`, or `missing`) without returning raw error text.
+A recent `running` row is reported as running; an old one is reported as
+interrupted. A topic with no transport-healthy configured collection lane also
+degrades the aggregate result, while one failed source remains non-fatal when
+an alternate is healthy. The deep response is cached for 15 minutes and returns
+`503` for any degraded or unavailable stage. `/api/health` remains an
+unconditional liveness check, and `/api/health/ready` stays shallow unless
+`?deep=1` is set.
 
 ## Secrets & Configuration
 

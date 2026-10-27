@@ -19,12 +19,27 @@ describe("/api/health/pipeline", () => {
   });
 
   it("fails closed when the database is not configured", async () => {
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/health/pipeline"));
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({
       status: "not_ready",
+      probe: "shallow",
       checks: { database: "not_configured", pipeline: "unknown" },
     });
+    expect(getDb).not.toHaveBeenCalled();
+  });
+
+  it("does not open Postgres unless a deep probe is requested", async () => {
+    runtime.DATABASE_URL = "postgresql://example.test/news";
+    const response = await GET(new Request("http://localhost/api/health/pipeline"));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      status: "not_probed",
+      probe: "shallow",
+      checks: { database: "configured", pipeline: "not_probed" },
+    });
+    expect(getDb).not.toHaveBeenCalled();
+    expect(readPipelineHealth).not.toHaveBeenCalled();
   });
 
   it("returns healthy per-topic pipeline state", async () => {
@@ -44,9 +59,9 @@ describe("/api/health/pipeline", () => {
       }],
     });
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/health/pipeline?deep=1"));
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ status: "ok", checks: { database: "ok", pipeline: "ok" }, topics: [{ topicSlug: "ai-regulation" }] });
+    await expect(response.json()).resolves.toMatchObject({ status: "ok", probe: "deep", checks: { database: "ok", pipeline: "ok" }, topics: [{ topicSlug: "ai-regulation" }] });
     expect(readPipelineHealth).toHaveBeenCalledWith(expect.any(Object));
   });
 
@@ -54,10 +69,10 @@ describe("/api/health/pipeline", () => {
     runtime.DATABASE_URL = "postgresql://example.test/news";
     getDb.mockReturnValue({});
     readPipelineHealth.mockResolvedValue({ status: "degraded", generatedAt: "2026-08-30T12:00:00.000Z", topics: [] });
-    await expect(GET()).resolves.toHaveProperty("status", 503);
+    await expect(GET(new Request("http://localhost/api/health/pipeline?deep=1"))).resolves.toHaveProperty("status", 503);
 
     readPipelineHealth.mockRejectedValueOnce(new Error("missing migration"));
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/health/pipeline?deep=1"));
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({ checks: { database: "ok", pipeline: "schema_unavailable" } });
   });

@@ -7,6 +7,8 @@ import {
   prioritizeBriefingSourceTextRows,
   shouldRefreshAnalysis,
   shouldRefreshBriefing,
+  shouldRunCluster,
+  shouldSkipBriefingPreflight,
 } from "../intelligence";
 
 describe("briefing evidence prioritization", () => {
@@ -137,6 +139,48 @@ describe("briefing refresh policy", () => {
       null,
       { now: new Date("2026-08-30T16:00:01Z"), newArticleCount: 1, newOutletCount: 1 },
     )).toBe(true);
+  });
+});
+
+describe("cron preflight skips", () => {
+  const previous = {
+    updatedAt: new Date("2026-08-30T10:00:00.000Z"),
+    promptVersion: "briefing-v5-content-source-evidence",
+  };
+
+  it("skips clustering when nothing was fetched after the last success", () => {
+    const lastSuccess = new Date("2026-08-30T11:00:00.000Z");
+    expect(shouldRunCluster(null, null)).toBe(false);
+    expect(shouldRunCluster(new Date("2026-08-30T11:05:00.000Z"), null)).toBe(true);
+    expect(shouldRunCluster(new Date("2026-08-30T10:30:00.000Z"), lastSuccess)).toBe(false);
+    expect(shouldRunCluster(new Date("2026-08-30T11:05:00.000Z"), lastSuccess)).toBe(true);
+  });
+
+  it("skips the briefing read when the wider article set has nothing new", () => {
+    expect(shouldSkipBriefingPreflight({
+      independentArticleCount: 0,
+      previous: null,
+      latestAnalysisAt: null,
+      latestIndependentFetchedAt: null,
+    })).toBe(true);
+    expect(shouldSkipBriefingPreflight({
+      independentArticleCount: 2,
+      previous,
+      latestAnalysisAt: new Date("2026-08-30T09:00:00.000Z"),
+      latestIndependentFetchedAt: new Date("2026-08-30T09:30:00.000Z"),
+    })).toBe(true);
+    expect(shouldSkipBriefingPreflight({
+      independentArticleCount: 2,
+      previous,
+      latestAnalysisAt: new Date("2026-08-30T10:05:00.000Z"),
+      latestIndependentFetchedAt: previous.updatedAt,
+    })).toBe(false);
+    expect(shouldSkipBriefingPreflight({
+      independentArticleCount: 2,
+      previous: null,
+      latestAnalysisAt: null,
+      latestIndependentFetchedAt: new Date("2026-08-30T10:05:00.000Z"),
+    })).toBe(false);
   });
 });
 

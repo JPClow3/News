@@ -8,10 +8,15 @@
  * OpenNext handler).
  *
  * Pipeline cron semantics (production):
- *   - every 30 minutes  -> run ingest
+ *   - minute 0 hourly   -> run ingest
  *   - minute 2 hourly   -> refresh durable story clusters
  *   - minute 5 hourly   -> analyze newly ingested articles
  *   - minute 8 hourly   -> refresh the evidence-linked briefing
+ *
+ * Ingest used to run every 30 minutes. That second wake landed after Neon
+ * had already paid the idle window for the top-of-hour jobs, so it is no
+ * longer scheduled. The legacy every-30-minutes case remains so an older
+ * trigger still runs.
  *
  * Staging runs ingest only, three times a day (08:00, 14:00, 20:00 UTC), so
  * its database can suspend between soaks. Intelligence stays manually
@@ -96,6 +101,7 @@ const worker: ExportedHandler<Env> = {
     const work = (async () => {
         try {
           switch (controller.cron) {
+            case "0 * * * *":
             case "*/30 * * * *":
             case "0 8 * * *":
             case "0 14 * * *":

@@ -867,13 +867,28 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
   return {
     async listActiveTopics() {
       return db
-        .select()
+        .select({
+          id: schema.topics.id,
+          slug: schema.topics.slug,
+          displayName: schema.topics.displayName,
+          icon: schema.topics.icon,
+          query: schema.topics.query,
+          status: schema.topics.status,
+        })
         .from(schema.topics)
         .where(eq(schema.topics.status, "active")) as Promise<TopicRecord[]>;
     },
     async getOutletByDomain(domain) {
       const rows = await db
-        .select()
+        .select({
+          id: schema.outlets.id,
+          name: schema.outlets.name,
+          domain: schema.outlets.domain,
+          sourceKind: schema.outlets.sourceKind,
+          baselineLean: schema.outlets.baselineLean,
+          baselineSource: schema.outlets.baselineSource,
+          baselineConfidence: schema.outlets.baselineConfidence,
+        })
         .from(schema.outlets)
         .where(eq(schema.outlets.domain, domain))
         .limit(1);
@@ -887,7 +902,15 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
         .returning();
       if (inserted[0]) return inserted[0] as OutletRecord;
       const existing = await db
-        .select()
+        .select({
+          id: schema.outlets.id,
+          name: schema.outlets.name,
+          domain: schema.outlets.domain,
+          sourceKind: schema.outlets.sourceKind,
+          baselineLean: schema.outlets.baselineLean,
+          baselineSource: schema.outlets.baselineSource,
+          baselineConfidence: schema.outlets.baselineConfidence,
+        })
         .from(schema.outlets)
         .where(eq(schema.outlets.domain, domain))
         .limit(1);
@@ -995,7 +1018,14 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
     },
     async getFeedCache(feedUrl) {
       const rows = await db
-        .select()
+        .select({
+          feedUrl: schema.feedCache.feedUrl,
+          etag: schema.feedCache.etag,
+          lastModified: schema.feedCache.lastModified,
+          checkedAt: schema.feedCache.checkedAt,
+          lastStatus: schema.feedCache.lastStatus,
+          lastError: schema.feedCache.lastError,
+        })
         .from(schema.feedCache)
         .where(eq(schema.feedCache.feedUrl, feedUrl))
         .limit(1);

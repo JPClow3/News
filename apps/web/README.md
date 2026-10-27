@@ -91,17 +91,18 @@ survived topic relevance, freshness, and per-source caps.
 
 Health endpoints:
 
-- `/api/health` — cheap liveness check.
-- `/api/health/ready` — returns `503` until the configured database answers a
-  probe, the core News tables are present, and `SNAPSHOT_BUCKET` is available
-  for durable collection. Its `checks.intelligence` field reports whether
-  optional OpenAI enrichment is configured, while `checks.discovery` reports
-  whether optional News API discovery is configured; missing optional lanes do
-  not prevent curated RSS evidence capture.
-- `/api/health/pipeline` — returns per-topic ingest/cluster/analyze/brief
-  freshness from the durable run ledgers and transport/cache status for each
-  configured RSS/Atom or News API collection lane; returns `503` for missing,
-  stale, interrupted, partial, or failed stages.
+- `/api/health` — cheap liveness check. It never opens Postgres.
+- `/api/health/ready` — checks that a database connection string and
+  `SNAPSHOT_BUCKET` are configured. It does not connect to Postgres. Add
+  `?deep=1` to run the live database and schema probe. `checks.intelligence`
+  reports whether optional OpenAI enrichment is configured, and
+  `checks.discovery` reports whether optional News API discovery is configured;
+  missing optional lanes do not prevent curated RSS evidence capture.
+- `/api/health/pipeline` — default response does not open Postgres. `?deep=1`
+  returns per-topic ingest/cluster/analyze/brief freshness from the durable run
+  ledgers and transport/cache status for each configured RSS/Atom or News API
+  collection lane, cached for 15 minutes. The deep response is `503` for
+  missing, stale, interrupted, partial, or failed stages.
 - `/api/cron/intelligence?stage=cluster|analyze|brief|all` — protected
   intelligence trigger; local development may omit the cron secret. Clustering
   does not require an LLM key, while analyze/brief do. Missing provider

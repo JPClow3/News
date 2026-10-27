@@ -52,8 +52,8 @@ export type PipelineHealth = {
   topics: PipelineTopicHealth[];
 };
 
-/** One 30-minute cron interval, plus slack so a slow run is not marked stale before the next tick. A missed interval still goes stale. */
-export const INGEST_FRESHNESS_MS = 45 * 60 * 1_000;
+/** One hourly ingest, plus slack so a slow run is not marked stale before the next tick. A missed interval still goes stale. */
+export const INGEST_FRESHNESS_MS = 90 * 60 * 1_000;
 export const INTELLIGENCE_FRESHNESS_MS = 3 * 60 * 60 * 1_000;
 
 type FeedCacheSummary = {
@@ -222,7 +222,7 @@ export async function readPipelineHealth(
     .from(schema.ingestRuns)
     .where(inArray(schema.ingestRuns.topicId, topicIds))
     .orderBy(desc(schema.ingestRuns.startedAt))
-    .limit(5_000);
+    .limit(200);
   const intelligenceRows = await db
     .select({
       topicId: schema.intelligenceRuns.topicId,
@@ -236,7 +236,7 @@ export async function readPipelineHealth(
     .from(schema.intelligenceRuns)
     .where(inArray(schema.intelligenceRuns.topicId, topicIds))
     .orderBy(desc(schema.intelligenceRuns.startedAt))
-    .limit(5_000);
+    .limit(200);
 
   const latestIngest = latestRunsByKey(ingestRows, (row) => row.topicId);
   const latestIntelligence = latestRunsByKey(
