@@ -1,24 +1,21 @@
 /**
  * Cloudflare Worker entry that wraps the OpenNext-generated handler and
- * adds a `scheduled()` export for the Ingest cron.
+ * adds a `scheduled()` export for the pipeline cron.
  *
  * To use this entry, point `wrangler.jsonc`'s `main` at this file. Build
  * order is: `pnpm build:cf` (which produces `.open-next/worker.js`),
  * then `wrangler deploy` (which bundles this file together with the
  * OpenNext handler).
  *
- * Pipeline cron semantics (production):
- *   - every 30 minutes  -> run ingest
- *   - minute 2 hourly   -> refresh durable story clusters
- *   - minute 5 hourly   -> analyze newly ingested articles
- *   - minute 8 hourly   -> refresh the evidence-linked briefing
+ * Pipeline cron semantics (production): every 2 hours, one invocation runs
+ * ingest -> cluster -> analyze -> brief back to back. Neon bills compute from
+ * first query until ~5 idle minutes later, so separate crons each paid for
+ * their own wake; one chained run keeps the database inside the Free plan's
+ * 100 CU-hour monthly budget. Each stage still runs when an earlier stage
+ * fails so stories and briefs refresh from whatever evidence is stored.
  *
- * Staging runs ingest only, three times a day (08:00, 14:00, 20:00 UTC), so
- * its database can suspend between soaks. Intelligence stays manually
- * triggerable there.
- *
- * We dispatch by inspecting `controller.cron` so the same handler can carry
- * future stages without changing the worker entry point.
+ * Staging has no crons: it shares the production Hyperdrive/Neon database,
+ * so scheduled runs there would only spend the same compute budget twice.
  */
 /// <reference types="@cloudflare/workers-types" />
 // OpenNext creates this module later in the build. Keep the Worker entry
@@ -48,6 +45,14 @@ export type Env = {
   WORKER_SELF_REFERENCE?: Fetcher;
 };
 
+export const PIPELINE_CRON = "0 */2 * * *";
+
+// Cron invocations are killed after 15 minutes of wall time. Stop starting
+// new article analyses after 9 so in-flight provider calls (30 s timeout,
+// up to 3 attempts) and the briefing stage still finish; unanalyzed articles
+// remain in the 48-hour window for the next run.
+const ANALYZE_BUDGET_MS = 9 * 60 * 1_000;
+
 function databaseUrlFromEnv(env: Env): string | undefined {
   return resolveDatabaseUrl({
     hyperdrive: env.HYPERDRIVE,
@@ -55,36 +60,102 @@ function databaseUrlFromEnv(env: Env): string | undefined {
   });
 }
 
-const INTELLIGENCE_CRONS = {
-  "2 * * * *": "cluster",
-  "5 * * * *": "analyze",
-  "8 * * * *": "brief",
-} as const;
+type StageStatus = "ok" | "partial" | "failed";
 
-function scheduledFailureEvent(cron: string): string {
-  const stage = INTELLIGENCE_CRONS[cron as keyof typeof INTELLIGENCE_CRONS];
-  if (stage === "cluster") return "cluster.failed";
-  if (stage === "analyze") return "analysis.failed";
-  if (stage === "brief") return "briefing.failed";
-  return "ingest.failed";
+function rollupStatus(statuses: string[]): StageStatus {
+  if (statuses.some((status) => status === "failed")) return "failed";
+  if (statuses.some((status) => status === "partial")) return "partial";
+  return "ok";
 }
 
-function logIntelligenceResults(
-  pipeline: "cluster" | "analysis" | "briefing",
+async function runIngestStage(env: Env, cron: string): Promise<StageStatus> {
+  const results = await runIngest({
+    DATABASE_URL: databaseUrlFromEnv(env),
+    OPENAI_API_KEY: env.OPENAI_API_KEY,
+    NEWS_API_KEY: env.NEWS_API_KEY,
+    SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
+  });
+  const totals: Record<string, number> = { failedTopics: 0, partialTopics: 0 };
+  for (const result of results) {
+    for (const [key, value] of Object.entries(result)) {
+      if (typeof value === "number") totals[key] = (totals[key] ?? 0) + value;
+    }
+    if (result.status === "failed") totals.failedTopics! += 1;
+    if (result.status === "partial") totals.partialTopics! += 1;
+  }
+  const status = rollupStatus(results.map((result) => result.status));
+  console.log(JSON.stringify({
+    event: status === "ok" ? "ingest.complete" : "ingest.failed",
+    status,
+    cron,
+    results,
+    totals,
+  }));
+  return status;
+}
+
+const INTELLIGENCE_STAGES = [
+  { stage: "cluster", pipeline: "cluster" },
+  { stage: "analyze", pipeline: "analysis" },
+  { stage: "brief", pipeline: "briefing" },
+] as const;
+
+async function runIntelligenceStage(
+  env: Env,
   cron: string,
-  results: IntelligenceResult[],
-): void {
-  const status = results.some((result) => result.status === "failed")
-    ? "failed"
-    : results.some((result) => result.status === "partial")
-      ? "partial"
-      : "ok";
+  { stage, pipeline }: (typeof INTELLIGENCE_STAGES)[number],
+  analyzeDeadline: number,
+): Promise<StageStatus> {
+  const results: IntelligenceResult[] = await runIntelligence(
+    {
+      DATABASE_URL: databaseUrlFromEnv(env),
+      OPENAI_API_KEY: env.OPENAI_API_KEY,
+      LLM_MODEL: env.LLM_MODEL,
+      SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
+    },
+    stage,
+    undefined,
+    { analyzeDeadline },
+  );
+  const status = rollupStatus(results.map((result) => result.status));
   console.log(JSON.stringify({
     event: status === "ok" ? `${pipeline}.complete` : `${pipeline}.failed`,
     status,
     cron,
     results,
   }));
+  return status;
+}
+
+async function runStage(
+  name: string,
+  cron: string,
+  run: () => Promise<StageStatus>,
+): Promise<StageStatus> {
+  try {
+    return await run();
+  } catch (err) {
+    console.error(JSON.stringify({
+      event: `${name}.failed`,
+      status: "failed",
+      cron,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    return "failed";
+  }
+}
+
+export async function runScheduledPipeline(env: Env, cron: string, startedAt: number): Promise<void> {
+  const analyzeDeadline = startedAt + ANALYZE_BUDGET_MS;
+  const failed: string[] = [];
+  if (await runStage("ingest", cron, () => runIngestStage(env, cron)) === "failed") failed.push("ingest");
+  for (const stage of INTELLIGENCE_STAGES) {
+    const status = await runStage(stage.pipeline, cron, () => runIntelligenceStage(env, cron, stage, analyzeDeadline));
+    if (status === "failed") failed.push(stage.stage);
+  }
+  // Surface the invocation failure to Cloudflare monitors; per-topic run
+  // ledgers in the database remain the source of detail.
+  if (failed.length > 0) throw new Error(`Pipeline stage(s) failed: ${failed.join(", ")}`);
 }
 
 const worker: ExportedHandler<Env> = {
@@ -93,165 +164,11 @@ const worker: ExportedHandler<Env> = {
   },
 
   async scheduled(controller, env, ctx) {
-    const work = (async () => {
-        try {
-          switch (controller.cron) {
-            case "*/30 * * * *":
-            case "0 8 * * *":
-            case "0 14 * * *":
-            case "0 20 * * *": {
-              const results = await runIngest({
-                DATABASE_URL: databaseUrlFromEnv(env),
-                OPENAI_API_KEY: env.OPENAI_API_KEY,
-                NEWS_API_KEY: env.NEWS_API_KEY,
-                SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
-              });
-              const totals = results.reduce(
-                (total, result) => ({
-                  selected: total.selected + result.selected,
-                  fetched: total.fetched + result.fetched,
-                  inserted: total.inserted + result.inserted,
-                  deduped: total.deduped + result.deduped,
-                  feedFailures: total.feedFailures + result.feedFailures,
-                  backfillAttempts: total.backfillAttempts + result.backfillAttempts,
-                  backfilled: total.backfilled + result.backfilled,
-                  backfillFailures: total.backfillFailures + result.backfillFailures,
-                  newsApiConfigured: total.newsApiConfigured + result.newsApiConfigured,
-                  newsApiSkipped: total.newsApiSkipped + result.newsApiSkipped,
-                  newsApiFetched: total.newsApiFetched + result.newsApiFetched,
-                  newsApiNotModified: total.newsApiNotModified + result.newsApiNotModified,
-                  newsApiFailures: total.newsApiFailures + result.newsApiFailures,
-                  newsApiPartialFailures: total.newsApiPartialFailures + result.newsApiPartialFailures,
-                  newsApiPagesFetched: total.newsApiPagesFetched + result.newsApiPagesFetched,
-                  newsApiResultsTruncated: total.newsApiResultsTruncated + result.newsApiResultsTruncated,
-                  articleFetchFailures: total.articleFetchFailures + result.articleFetchFailures,
-                  articleFetchesSkipped: total.articleFetchesSkipped + result.articleFetchesSkipped,
-                  articleContentUpdateFailures: total.articleContentUpdateFailures + result.articleContentUpdateFailures,
-                  articleEnrichmentDeferred: total.articleEnrichmentDeferred + result.articleEnrichmentDeferred,
-                  itemFailures: total.itemFailures + result.itemFailures,
-                  unknownOutlets: total.unknownOutlets + result.unknownOutlets,
-                  unresolvedOutlets: total.unresolvedOutlets + result.unresolvedOutlets,
-                  snapshots: total.snapshots + result.snapshots,
-                  snapshotFailures: total.snapshotFailures + result.snapshotFailures,
-                  embedded: total.embedded + result.embedded,
-                  embeddingFailures: total.embeddingFailures + result.embeddingFailures,
-                  failedTopics: total.failedTopics + (result.status === "failed" ? 1 : 0),
-                  partialTopics: total.partialTopics + (result.status === "partial" ? 1 : 0),
-                }),
-                {
-                  selected: 0,
-                  fetched: 0,
-                  inserted: 0,
-                  deduped: 0,
-                  feedFailures: 0,
-                  backfillAttempts: 0,
-                  backfilled: 0,
-                  backfillFailures: 0,
-                  newsApiConfigured: 0,
-                  newsApiSkipped: 0,
-                  newsApiFetched: 0,
-                  newsApiNotModified: 0,
-                  newsApiFailures: 0,
-                  newsApiPartialFailures: 0,
-                  newsApiPagesFetched: 0,
-                  newsApiResultsTruncated: 0,
-                  articleFetchFailures: 0,
-                  articleFetchesSkipped: 0,
-                  articleContentUpdateFailures: 0,
-                  articleEnrichmentDeferred: 0,
-                  itemFailures: 0,
-                  unknownOutlets: 0,
-                  unresolvedOutlets: 0,
-                  snapshots: 0,
-                  snapshotFailures: 0,
-                  embedded: 0,
-                  embeddingFailures: 0,
-                  failedTopics: 0,
-                  partialTopics: 0,
-                },
-              );
-              const status = totals.failedTopics > 0
-                ? "failed"
-                : totals.partialTopics > 0
-                  ? "partial"
-                  : "ok";
-              console.log(
-                JSON.stringify({
-                  event: status === "ok" ? "ingest.complete" : "ingest.failed",
-                  status,
-                  cron: controller.cron,
-                  results,
-                  totals,
-                }),
-              );
-              if (totals.failedTopics > 0) {
-                throw new Error(`Ingest failed for ${totals.failedTopics} topic(s)`);
-              }
-              break;
-            }
-            case "2 * * * *": {
-              const results = await runIntelligence(
-                {
-                  DATABASE_URL: databaseUrlFromEnv(env),
-                  LLM_MODEL: env.LLM_MODEL,
-                },
-                "cluster",
-              );
-              logIntelligenceResults("cluster", controller.cron, results);
-              if (results.some((result) => result.status === "failed")) {
-                throw new Error("Cluster stage failed for one or more topics");
-              }
-              break;
-            }
-            case "5 * * * *": {
-              const results = await runIntelligence(
-                {
-                  DATABASE_URL: databaseUrlFromEnv(env),
-                  OPENAI_API_KEY: env.OPENAI_API_KEY,
-                  LLM_MODEL: env.LLM_MODEL,
-                  SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
-                },
-                "analyze",
-              );
-              logIntelligenceResults("analysis", controller.cron, results);
-              if (results.some((result) => result.status === "failed")) {
-                throw new Error("Analysis stage failed for one or more topics");
-              }
-              break;
-            }
-            case "8 * * * *": {
-              const results = await runIntelligence(
-                {
-                  DATABASE_URL: databaseUrlFromEnv(env),
-                  OPENAI_API_KEY: env.OPENAI_API_KEY,
-                  LLM_MODEL: env.LLM_MODEL,
-                  SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
-                },
-                "brief",
-              );
-              logIntelligenceResults("briefing", controller.cron, results);
-              if (results.some((result) => result.status === "failed")) {
-                throw new Error("Briefing stage failed for one or more topics");
-              }
-              break;
-            }
-            default:
-              console.warn(`[scheduled] unknown cron expression: ${controller.cron}`);
-          }
-        } catch (err) {
-          console.error(JSON.stringify({
-            event: scheduledFailureEvent(controller.cron),
-            status: "failed",
-            cron: controller.cron,
-            error: err instanceof Error ? err.message : String(err),
-          }));
-          // Keep the structured log for diagnosis, but do not acknowledge a
-          // configuration or orchestration failure as a successful cron run.
-          // Cloudflare can then surface the invocation failure to monitors;
-          // durable per-topic run ledgers remain the source of detail.
-          throw err;
-        }
-      })();
+    if (controller.cron !== PIPELINE_CRON) {
+      console.warn(`[scheduled] unknown cron expression: ${controller.cron}`);
+      return;
+    }
+    const work = runScheduledPipeline(env, controller.cron, controller.scheduledTime);
     ctx.waitUntil(work);
     await work;
   },

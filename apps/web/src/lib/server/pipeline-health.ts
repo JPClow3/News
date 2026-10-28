@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import { createDb } from "@news/db";
 import * as schema from "@news/db/schema";
-import { newsApiCacheKey, normalizeNewsApiSources, type TopicQuery } from "@news/ingestion";
+import { feedCacheKey, newsApiCacheKey, normalizeNewsApiSources, type TopicQuery } from "@news/ingestion";
 
 export type PipelineCheckStatus = "ok" | "partial" | "failed" | "running" | "interrupted" | "stale" | "missing";
 
@@ -52,8 +52,8 @@ export type PipelineHealth = {
   topics: PipelineTopicHealth[];
 };
 
-/** One 30-minute cron interval, plus slack so a slow run is not marked stale before the next tick. A missed interval still goes stale. */
-export const INGEST_FRESHNESS_MS = 45 * 60 * 1_000;
+/** One 2-hour cron interval, plus slack so a slow run is not marked stale before the next tick. A missed interval still goes stale. */
+export const INGEST_FRESHNESS_MS = 150 * 60 * 1_000;
 export const INTELLIGENCE_FRESHNESS_MS = 3 * 60 * 60 * 1_000;
 
 type FeedCacheSummary = {
@@ -96,7 +96,7 @@ type ConfiguredCollectionSource = {
   displayUrl: string;
 };
 
-function configuredCollectionSources(query: unknown): ConfiguredCollectionSource[] {
+function configuredCollectionSources(topicSlug: string, query: unknown): ConfiguredCollectionSource[] {
   const parsedQuery: TopicQuery = isRecord(query) ? query as TopicQuery : {};
   const sources: ConfiguredCollectionSource[] = [];
   const seen = new Set<string>();
@@ -106,7 +106,7 @@ function configuredCollectionSources(query: unknown): ConfiguredCollectionSource
     sources.push({ cacheKey, displayUrl });
   };
   const addFeed = (value: unknown) => {
-    if (typeof value === "string" && /^https?:\/\//i.test(value)) add(value, value);
+    if (typeof value === "string" && /^https?:\/\//i.test(value)) add(feedCacheKey(topicSlug, value), value);
   };
   if (Array.isArray(parsedQuery.rssFeeds)) {
     for (const url of parsedQuery.rssFeeds) addFeed(url);
@@ -193,7 +193,7 @@ export async function readPipelineHealth(
   const sourcesByTopic = new Map<string, ConfiguredCollectionSource[]>();
   const allSourceCacheKeys = new Set<string>();
   for (const topic of topics) {
-    const sources = configuredCollectionSources(topic.query);
+    const sources = configuredCollectionSources(topic.slug, topic.query);
     sourcesByTopic.set(topic.id, sources);
     for (const source of sources) allSourceCacheKeys.add(source.cacheKey);
   }

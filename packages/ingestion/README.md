@@ -4,7 +4,7 @@
 
 This package powers the Ingest stage of the architecture (see
 [`docs/architecture.md`](../../docs/architecture.md)). The web app's
-`scheduled()` cron handler calls `runIngestForAllTopics()` every 30 minutes in production and three times a day in staging.
+`scheduled()` cron handler calls `runIngestForAllTopics()` every 2 hours in production, as the first stage of the chained pipeline run. Staging has no crons.
 
 ## Public surface
 
@@ -32,8 +32,9 @@ and reported through `backfillAttempts`, `backfilled`, and
 separate counters, so collection health is distinguishable from enrichment
 health. A failed or blocked article fetch is logged and left for a later
 backfill; it does not fail the topic run. Bloomberg, The New York Times, the
-Financial Times, and Axios are skipped outright because those hosts
-consistently refuse Worker fetches. RSS collection for them still runs. Fresh enrichment also has a per-cycle budget; excess durable rows are
+Financial Times, Axios, OpenAI, CBC, NPR, and the Council of the EU are skipped
+outright because those hosts consistently refuse Worker fetches (403/520), and
+retrying them every backfill only spent subrequests and database time. RSS collection for them still runs. Fresh enrichment also has a per-cycle budget; excess durable rows are
 reported as `articleEnrichmentDeferred` and picked up by the next backfill.
 Backfill candidates are selected round-robin by outlet so one broken publisher
 cannot monopolize the repair budget.

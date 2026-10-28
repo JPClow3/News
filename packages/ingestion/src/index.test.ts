@@ -4,6 +4,7 @@ import { createStubEmbedder } from "./embeddings";
 import {
   runIngestForAllTopics,
   runIngestForTopic,
+  feedCacheKey,
   newsApiCacheKey,
   normalizeNewsApiSources,
   selectBackfillCandidates,
@@ -759,6 +760,39 @@ describe("runIngestForTopic (e2e)", () => {
     expect(db.state.articles.filter((article) => article.topicId === "topic-2")).toHaveLength(3);
   });
 
+  it("does not let one topic's feed validators turn a shared feed into a 304 for another topic", async () => {
+    const db = makeFakeDb();
+    const conditionalRequests: Array<string | null | undefined> = [];
+    const deps = {
+      db,
+      fetcher: {
+        ...fakeFetcher,
+        async fetchFeed(url: string, cache?: { etag?: string | null }) {
+          conditionalRequests.push(cache?.etag);
+          if (cache?.etag === '"shared-v1"') {
+            return { status: 304, body: null, etag: '"shared-v1"', lastModified: null };
+          }
+          return { status: 200, body: await fakeFetcher.fetchText(url), etag: '"shared-v1"', lastModified: null };
+        },
+      },
+      embedder: createStubEmbedder(),
+      snapshotStore: new InMemorySnapshotStore(),
+      now: () => new Date("2026-08-29T13:00:00Z"),
+    };
+
+    const first = await runIngestForTopic(makeTopic(), deps);
+    const second = await runIngestForTopic(
+      { ...makeTopic("energy-transition"), id: "topic-2" },
+      deps,
+    );
+
+    expect(conditionalRequests).toEqual([undefined, undefined]);
+    expect(first.inserted).toBe(2);
+    expect(second.inserted).toBe(2);
+    expect(db.state.feedCache.get(feedCacheKey("russia-ukraine-war", "https://example.test/feed.xml"))?.etag).toBe('"shared-v1"');
+    expect(db.state.feedCache.get(feedCacheKey("energy-transition", "https://example.test/feed.xml"))?.etag).toBe('"shared-v1"');
+  });
+
   it("retries a transient article write before isolating the item", async () => {
     const db = makeFakeDb();
     const insertArticle = db.insertArticle.bind(db);
@@ -1219,7 +1253,7 @@ describe("runIngestForTopic (e2e)", () => {
     expect(result.feedFailures).toBe(1);
     expect(result.inserted).toBe(0);
     expect(result.errors).toContain("RSS parse failed: https://example.test/empty.xml");
-    expect(db.state.feedCache.get("https://example.test/empty.xml")).toMatchObject({
+    expect(db.state.feedCache.get(feedCacheKey(makeTopic().slug, "https://example.test/empty.xml"))).toMatchObject({
       lastStatus: 200,
       lastError: "Feed contained no parseable dated items",
       etag: null,
@@ -1269,13 +1303,13 @@ describe("runIngestForTopic (e2e)", () => {
     ]);
     expect(result.feedFailures).toBe(0);
     expect(result.inserted).toBe(2);
-    expect(db.state.feedCache.get("https://example.test/stale.xml")?.etag).toBe('"stale-v1"');
+    expect(db.state.feedCache.get(feedCacheKey(makeTopic().slug, "https://example.test/stale.xml"))?.etag).toBe('"stale-v1"');
   });
 
   it("checks a configured fallback after a primary 304", async () => {
     const db = makeFakeDb();
-    db.state.feedCache.set("https://example.test/stale.xml", {
-      feedUrl: "https://example.test/stale.xml",
+    db.state.feedCache.set(feedCacheKey(makeTopic().slug, "https://example.test/stale.xml"), {
+      feedUrl: feedCacheKey(makeTopic().slug, "https://example.test/stale.xml"),
       etag: '"unchanged-stale"',
       lastModified: null,
       checkedAt: new Date("2026-08-29T12:00:00Z"),

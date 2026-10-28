@@ -6,7 +6,8 @@
  * model call therefore leaves the last good briefing visible instead of
  * replacing it with an unverified draft.
  */
-import { and, desc, eq, gt, gte, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { analyzeArticle, createOpenAIAnalysisProvider } from "@news/analysis";
 import {
   canShowCoverageSplit,
@@ -16,7 +17,7 @@ import {
   qualityChecklistSchema,
   type SourceKind,
 } from "@news/core";
-import { clusterArticles } from "@news/clustering";
+import { clusterArticlesBySimilarity } from "@news/clustering";
 import {
   createOpenAIBriefingProvider,
   validateBriefingDraft,
@@ -72,21 +73,6 @@ function requireOpenAI(apiKey: string): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function parseEmbedding(value: unknown): number[] | null {
-  const parsed = typeof value === "string"
-    ? (() => {
-        try {
-          return JSON.parse(value) as unknown;
-        } catch {
-          return null;
-        }
-      })()
-    : value;
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
-  const embedding = parsed.map((component) => typeof component === "number" ? component : Number(component));
-  return embedding.every((component) => Number.isFinite(component)) ? embedding : null;
 }
 
 export function coverageForClusterArticles(
@@ -428,7 +414,6 @@ async function clusterTopic(
       publishedAt: schema.articles.publishedAt,
       outletId: schema.articles.outletId,
       baselineLean: schema.outlets.baselineLean,
-      embedding: schema.articleEmbeddings.embedding,
       dedupeOf: schema.articles.dedupeOf,
     })
     .from(schema.articles)
@@ -460,17 +445,40 @@ async function clusterTopic(
     if (!latestAnalysisByArticle.has(analysis.articleId)) latestAnalysisByArticle.set(analysis.articleId, analysis);
   }
 
-  const clusterInput = articleRows.flatMap((article) => {
-    const embedding = parseEmbedding(article.embedding);
-    return embedding
-      ? [{ id: article.id, publishedAt: article.publishedAt, embedding }]
-      : [];
-  });
-  const clusters = clusterArticles(clusterInput, {
-    now: new Date(startedAt),
-    windowHours: LOOKBACK_HOURS,
-    similarityThreshold: CLUSTER_SIMILARITY_THRESHOLD,
-  });
+  // Score pairs inside Postgres and return only those above the threshold.
+  // Pulling 1536-dimension vectors as text cost ~19 KB per article per run
+  // and was the bulk of the Neon Free plan's 5 GB monthly egress.
+  const left = alias(schema.articleEmbeddings, "left_embedding");
+  const right = alias(schema.articleEmbeddings, "right_embedding");
+  const similarPairs = articleIds.length > 1
+    ? await db
+        .select({
+          a: left.articleId,
+          b: right.articleId,
+          similarity: sql<number>`1 - (${left.embedding} <=> ${right.embedding})`.mapWith(Number),
+        })
+        .from(left)
+        .innerJoin(right, sql`${left.articleId} < ${right.articleId}`)
+        .where(and(
+          inArray(left.articleId, articleIds),
+          inArray(right.articleId, articleIds),
+          sql`${left.embedding} <=> ${right.embedding} <= ${1 - CLUSTER_SIMILARITY_THRESHOLD}`,
+        ))
+    : [];
+  const similarityByPair = new Map<string, number>();
+  for (const pair of similarPairs) {
+    similarityByPair.set(`${pair.a}:${pair.b}`, pair.similarity);
+    similarityByPair.set(`${pair.b}:${pair.a}`, pair.similarity);
+  }
+  const clusters = clusterArticlesBySimilarity(
+    articleRows.map((article) => ({ id: article.id, publishedAt: article.publishedAt })),
+    (articleId, representativeId) => similarityByPair.get(`${articleId}:${representativeId}`) ?? -1,
+    {
+      now: new Date(startedAt),
+      windowHours: LOOKBACK_HOURS,
+      similarityThreshold: CLUSTER_SIMILARITY_THRESHOLD,
+    },
+  );
   const articleById = new Map(articleRows.map((article) => [article.id, article]));
 
   const existingEvents = await db
@@ -504,7 +512,7 @@ async function clusterTopic(
 
   let succeeded = 0;
   let failed = 0;
-  let skipped = articleRows.length - clusterInput.length;
+  let skipped = 0;
   const errors: string[] = [];
   const claimedEvents = new Set<string>();
 
@@ -633,6 +641,7 @@ async function analyzeTopic(
   modelId: string,
   snapshots: SnapshotStore | null,
   runId: string | null,
+  deadline?: number,
 ): Promise<IntelligenceResult> {
   const startedAt = Date.now();
   const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
@@ -723,6 +732,9 @@ async function analyzeTopic(
     onAttempt: (event) => recordProviderAttempt(db, runId, "analyze", event),
   });
   const outcomes = await mapWithConcurrency(articles, ANALYSIS_CONCURRENCY, async (article) => {
+    if (deadline !== undefined && Date.now() >= deadline) {
+      return { processed: 0, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
+    }
     let latest: Array<{
       version: number;
       status: "ok" | "failed";
@@ -1257,10 +1269,16 @@ async function briefTopic(
   }
 }
 
+export type IntelligenceOptions = {
+  /** Epoch ms after which analysis stops starting new articles; the rest stay queued for the next run. */
+  analyzeDeadline?: number;
+};
+
 export async function runIntelligence(
   bindings: IntelligenceBindings,
   stage: IntelligenceStage,
   topicSlug?: string,
+  options: IntelligenceOptions = {},
 ): Promise<IntelligenceResult[]> {
   const databaseUrl = bindings.DATABASE_URL ?? process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -1295,7 +1313,7 @@ export async function runIntelligence(
     if (stage === "analyze" || stage === "all") {
       results.push(await runStage(topic, "analyze", (runId) => {
         requireOpenAI(apiKey);
-        return analyzeTopic(db, topic, apiKey, modelId, snapshots, runId);
+        return analyzeTopic(db, topic, apiKey, modelId, snapshots, runId, options.analyzeDeadline);
       }));
     }
     if (stage === "brief" || stage === "all") {

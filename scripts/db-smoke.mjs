@@ -1,4 +1,4 @@
-import { createDatabaseAdapter, runIngestForTopic } from "../packages/ingestion/src/index.ts";
+import { createDatabaseAdapter, feedCacheKey, runIngestForTopic } from "../packages/ingestion/src/index.ts";
 import { InMemorySnapshotStore } from "../packages/ingestion/src/snapshot.ts";
 import { createNodeDb } from "../packages/db/src/node.ts";
 import { seedDatabase } from "../packages/db/src/index.ts";
@@ -73,7 +73,7 @@ try {
   if (!article.snapshotKey) throw new Error("Smoke article snapshot key was not persisted");
   if (snapshotStore.size() !== 1) throw new Error(`Expected one snapshot, found ${snapshotStore.size()}`);
 
-  const cache = await ingestDb.getFeedCache?.("https://ci.example.test/feed.xml");
+  const cache = await ingestDb.getFeedCache?.(feedCacheKey(topic.slug, "https://ci.example.test/feed.xml"));
   if (!cache || cache.lastStatus !== 200 || cache.lastError) {
     throw new Error(`Smoke feed cache was not acknowledged: ${JSON.stringify(cache)}`);
   }

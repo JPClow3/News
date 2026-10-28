@@ -123,22 +123,24 @@ GitHub environment `production` should additionally require manual approval (Set
 
 Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler:
 
-| Cron (UTC) | Pipeline | Work |
+A single cron, `0 */2 * * *` (UTC), runs every stage in order inside one invocation:
+
+| Order | Pipeline | Work |
 |---|---|---|
-| `*/30 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
-| `2 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
-| `5 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
-| `8 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
+| 1 | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
+| 2 | cluster | group recent embeddings into durable story events and calculate coverage splits |
+| 3 | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
+| 4 | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
 
 Clustering runs before analysis so new articles can receive peer context. Briefings
 then use recent article evidence plus durable event context and prior deltas.
-The three intelligence crons sit inside the same few minutes as the top-of-hour
-ingest. Neon suspends after about five idle minutes, so spacing them further
-apart was keeping the database awake between jobs.
+A failed stage is logged and later stages still run. Chaining the stages gives
+the database one wake per cycle: Neon suspends after about five idle minutes,
+and the previous 30-minute ingest plus three hourly crons kept it active ~68%
+of the month, exhausting the Free plan's 100 CU-hours.
 
-Staging does not run the hourly intelligence crons. Its ingest trigger fires
-three times a day (`0 8 * * *`, `0 14 * * *`, `0 20 * * *`) against its own
-secrets and database. `/api/cron/intelligence` remains available for a manual run.
+Staging has no crons because it shares the production Hyperdrive/Neon database.
+`/api/cron/ingest` and `/api/cron/intelligence` remain available for manual runs.
 
 Ingest keeps curated publisher RSS/Atom as the baseline and can add the
 configured News API `/v2/everything` discovery lane when `NEWS_API_KEY` exists.
@@ -184,17 +186,17 @@ briefing that was generated before the evidence became complete.
 kept separate and marks source items that were dropped because no outlet could
 be resolved. Article analysis runs with a fixed concurrency of three so a
 large evidence window cannot serialize provider latency across the whole
-hourly intelligence schedule. A transient failure while resolving or writing
+pipeline run. A transient failure while resolving or writing
 one item is isolated and reported as `itemFailures`, allowing later items in
 the same source batch to continue.
 
 ```mermaid
 flowchart TD
-    CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
-    WH --> INGEST["ingest */30min"]
-    WH --> CLUSTER["cluster at :02"]
-    WH --> ANALYZE["analyze at :05"]
-    WH --> BRIEF["brief at :08"]
+    CRON["Cloudflare cron 0 */2 * * *"] --> WH[scheduled handler in news worker]
+    WH --> INGEST["1. ingest"]
+    INGEST --> CLUSTER["2. cluster"]
+    CLUSTER --> ANALYZE["3. analyze"]
+    ANALYZE --> BRIEF["4. brief"]
 
     INGEST --> SRC[("News APIs · RSS feeds")]
     INGEST --> R2[("R2 snapshot bucket")]

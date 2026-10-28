@@ -35,4 +35,34 @@ describe("createDatabaseAdapter", () => {
 
     expect(result).toEqual({ id: "existing-syndication", inserted: false });
   });
+
+  it("qualifies a new outlet's name when another domain already uses it", async () => {
+    const takenNames = new Set(["CNN"]);
+    const attemptedNames: string[] = [];
+    const db = {
+      insert: () => ({
+        values: (row: { name: string; domain: string }) => ({
+          onConflictDoNothing: () => ({
+            returning: async () => {
+              attemptedNames.push(row.name);
+              return takenNames.has(row.name) ? [] : [{ id: "outlet-new", ...row }];
+            },
+          }),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [],
+          }),
+        }),
+      }),
+    } as unknown as Database;
+
+    const adapter = createDatabaseAdapter(db);
+    const outlet = await adapter.createOutlet!({ name: "CNN", domain: "edition.cnn.com" });
+
+    expect(attemptedNames).toEqual(["CNN", "CNN (edition.cnn.com)"]);
+    expect(outlet).toMatchObject({ id: "outlet-new", name: "CNN (edition.cnn.com)", domain: "edition.cnn.com" });
+  });
 });

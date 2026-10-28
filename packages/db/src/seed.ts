@@ -120,7 +120,9 @@ export const SEED_TOPICS = [
         "https://rss.dw.com/xml/rss-en-all",
         "https://www.bellingcat.com/feed/",
         "https://www.unocha.org/rss.xml",
-        "https://feeds.washingtonpost.com/rss/world",
+        // Replaces feeds.washingtonpost.com/rss/world, which returned 502 to
+        // every Worker request in October 2026.
+        "https://www.pbs.org/newshour/feeds/rss/world",
         "https://www.nationalreview.com/feed/",
         "https://www.abc.net.au/news/feed/51120/rss.xml",
         "https://www.cbc.ca/webfeed/rss/rss-topstories",
@@ -235,6 +237,56 @@ export const SEED_TOPICS = [
         {
           url: "https://www.theguardian.com/world/ukraine/rss",
           fallbackUrls: ["https://www.theguardian.com/international/rss"],
+        },
+        {
+          // Independent Russian-language newsrooms in exile (English editions)
+          // report inside Russia where international desks have little access.
+          url: "https://meduza.io/rss/en/all",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.themoscowtimes.com/rss/news",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://novayagazeta.eu/feed/rss/en",
+          maxItems: 20,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Ukrainian national outlets alongside Kyiv Independent/Ukrinform.
+          url: "https://www.pravda.com.ua/eng/rss/",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://euromaidanpress.com/feed/",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // TASS is Russian state media. Keep it as the Kremlin's stated
+          // position, labelled `government` so it is never counted as
+          // independent or wire corroboration.
+          url: "https://tass.com/rss/v2.xml",
+          sourceKind: "government",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Pan-European broadcaster; broad feed, so the topic keyword gate applies.
+          url: "https://www.euronews.com/rss?level=theme&name=news",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
         },
       ],
       // Optional broad discovery lane. It activates only when NEWS_API_KEY is
@@ -374,6 +426,58 @@ export const SEED_TOPICS = [
           fetchTimeoutMs: 20_000,
           fetchMaxAttempts: 3,
         },
+        {
+          // Regulators publish the decisions the technology desks report on:
+          // the Commission's digital-policy feed (AI Act, DSA, DMA) and FTC
+          // press releases. Both are broad, so the topic keyword gate applies.
+          url: "https://digital-strategy.ec.europa.eu/en/rss.xml",
+          sourceKind: "government",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.ftc.gov/feeds/press-release.xml",
+          sourceKind: "government",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // The UK AI Security Institute's feed is AI-scoped by construction.
+          url: "https://www.gov.uk/government/organisations/ai-security-institute.atom",
+          sourceKind: "government",
+          keywordFilter: false,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Policy and legal reporting rather than product coverage.
+          url: "https://www.politico.eu/section/technology/feed/",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.lawfaremedia.org/feeds/articles",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.eff.org/rss/updates.xml",
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Non-US and accountability-focused technology reporting.
+          url: "https://restofworld.org/feed/latest/",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.404media.co/rss/",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
       ],
       newsApi: {
         query: '"artificial intelligence" OR OpenAI OR Anthropic OR "AI Act" OR "frontier model" OR antitrust',
@@ -503,6 +607,51 @@ export const SEED_TOPICS = [
           sourceKind: "research",
           keywordFilter: false,
           maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Energy-specific newsrooms: the existing lanes are mostly climate
+          // and general science desks, which under-cover grids, storage,
+          // solar, and utility regulation.
+          url: "https://www.canarymedia.com/rss.rss",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://heatmap.news/feeds/feed.rss",
+          keywordFilter: false,
+          maxItems: 30,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.theguardian.com/environment/energy/rss",
+          keywordFilter: false,
+          maxItems: 20,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          // Trade press: utilities/grid, storage, and solar. Utility Dive also
+          // carries non-energy infrastructure items, so keep the keyword gate.
+          url: "https://www.utilitydive.com/feeds/news/",
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.energy-storage.news/feed/",
+          keywordFilter: false,
+          maxItems: 20,
+          fetchTimeoutMs: 20_000,
+          fetchMaxAttempts: 3,
+        },
+        {
+          url: "https://www.pv-magazine.com/feed/",
+          keywordFilter: false,
+          maxItems: 20,
           fetchTimeoutMs: 20_000,
           fetchMaxAttempts: 3,
         },

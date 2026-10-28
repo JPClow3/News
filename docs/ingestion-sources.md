@@ -66,11 +66,40 @@ publisher's own story URL and can be fetched without an API key:
 | Inside Climate News | `https://insideclimatenews.org/feed/` |
 | Grist | `https://grist.org/feed/` |
 | Yale Climate Connections | `https://yaleclimateconnections.org/feed/` |
+| PBS NewsHour world | `https://www.pbs.org/newshour/feeds/rss/world` (replaced the Washington Post world feed, which returned 502 to Workers) |
+| Meduza (English) | `https://meduza.io/rss/en/all` |
+| The Moscow Times | `https://www.themoscowtimes.com/rss/news` |
+| Novaya Gazeta Europe | `https://novayagazeta.eu/feed/rss/en` |
+| Ukrainska Pravda (English) | `https://www.pravda.com.ua/eng/rss/` |
+| Euromaidan Press | `https://euromaidanpress.com/feed/` |
+| TASS | `https://tass.com/rss/v2.xml` (Russian state media; `source_kind: government`, never counted as independent corroboration) |
+| Euronews | `https://www.euronews.com/rss?level=theme&name=news` |
+| European Commission digital strategy | `https://digital-strategy.ec.europa.eu/en/rss.xml` (AI Act, DSA, DMA decisions) |
+| U.S. FTC press releases | `https://www.ftc.gov/feeds/press-release.xml` |
+| UK AI Security Institute | `https://www.gov.uk/government/organisations/ai-security-institute.atom` |
+| Politico Europe technology | `https://www.politico.eu/section/technology/feed/` |
+| Lawfare | `https://www.lawfaremedia.org/feeds/articles` |
+| EFF | `https://www.eff.org/rss/updates.xml` |
+| Rest of World | `https://restofworld.org/feed/latest/` |
+| 404 Media | `https://www.404media.co/rss/` |
+| Canary Media | `https://www.canarymedia.com/rss.rss` |
+| Heatmap News | `https://heatmap.news/feeds/feed.rss` |
+| The Guardian energy | `https://www.theguardian.com/environment/energy/rss` |
+| Utility Dive | `https://www.utilitydive.com/feeds/news/` |
+| Energy-Storage.news | `https://www.energy-storage.news/feed/` |
+| pv magazine | `https://www.pv-magazine.com/feed/` |
 | GDACS alerts | `https://www.gdacs.org/xml/rss.xml` |
 | USGS earthquakes | `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.atom` |
 
+The October 2026 additions above were checked from Cloudflare Worker egress
+(not only from a residential connection) on 2026-10-27; every one returned a
+parseable feed. Candidates rejected in that pass: Washington Post world (502),
+ISW and Renewable Energy World (403), Tech Policy Press, IAPP and Brookings (HTML
+instead of a feed), artificialintelligenceact.eu, NIST, PAP and DeSmog (stale),
+and IEA, IRENA, UNFCCC and Recharge (no usable feed).
+
 The seed topics use the publisher feeds above plus additional live feeds from
-the Washington Post, National Review, ABC News Australia, CBC, SCMP, Axios,
+National Review, ABC News Australia, CBC, SCMP, Axios,
 Bloomberg, Wired, the Financial Times, RFE/RL, The Register, OpenAI, Google
 DeepMind, Nature, Kyiv Independent, Ukrinform, United24, RFI, The Independent,
 Yale Environment 360, Inside Climate News, Grist, Yale Climate Connections, and

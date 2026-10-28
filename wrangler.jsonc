@@ -39,12 +39,7 @@
     }
   ],
   "triggers": {
-    "crons": [
-      "*/30 * * * *",
-      "2 * * * *",
-      "5 * * * *",
-      "8 * * * *"
-    ]
+    "crons": ["0 */2 * * *"]
   },
   "observability": {
     "enabled": true,
