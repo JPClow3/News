@@ -41,6 +41,26 @@ export function clusterArticles(
   input: ClusterArticle[],
   options: ClusteringOptions = {},
 ): ArticleCluster[] {
+  const embeddings = new Map(input.map((article) => [article.id, article.embedding]));
+  return clusterArticlesBySimilarity(
+    input,
+    (a, b) => cosineSimilarity(embeddings.get(a) ?? [], embeddings.get(b) ?? []),
+    options,
+  );
+}
+
+export type ArticleSimilarity = (articleId: string, representativeId: string) => number;
+
+/**
+ * Same greedy grouping as `clusterArticles`, with similarities supplied by
+ * the caller (for example, pairs computed by pgvector so raw vectors never
+ * leave the database). Pairs the caller does not know may return -1.
+ */
+export function clusterArticlesBySimilarity(
+  input: Array<Omit<ClusterArticle, "embedding">>,
+  similarity: ArticleSimilarity,
+  options: ClusteringOptions = {},
+): ArticleCluster[] {
   const now = options.now ?? new Date();
   const windowMs = (options.windowHours ?? 48) * 60 * 60 * 1000;
   const threshold = options.similarityThreshold ?? 0.82;
@@ -48,7 +68,7 @@ export function clusterArticles(
     .filter((article) => now.getTime() - article.publishedAt.getTime() <= windowMs)
     .filter((article, index, all) => all.findIndex((candidate) => candidate.id === article.id) === index)
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime() || a.id.localeCompare(b.id));
-  const clusters: Array<ArticleCluster & { representative: number[] }> = [];
+  const clusters: Array<ArticleCluster & { representative: string }> = [];
 
   for (const article of articles) {
     let best: (typeof clusters)[number] | undefined;
@@ -56,7 +76,7 @@ export function clusterArticles(
     for (const cluster of clusters) {
       const age = Math.abs(article.publishedAt.getTime() - cluster.lastUpdatedAt.getTime());
       if (age > windowMs) continue;
-      const score = cosineSimilarity(article.embedding, cluster.representative);
+      const score = similarity(article.id, cluster.representative);
       if (score >= bestScore) {
         best = cluster;
         bestScore = score;
@@ -74,7 +94,7 @@ export function clusterArticles(
         similarities: { [article.id]: 1 },
         firstSeenAt: article.publishedAt,
         lastUpdatedAt: article.publishedAt,
-        representative: article.embedding,
+        representative: article.id,
       });
     }
   }

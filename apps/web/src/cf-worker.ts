@@ -22,6 +22,11 @@
  * its database can suspend between soaks. Intelligence stays manually
  * triggerable there.
  *
+ * The analyze cron stops starting new articles before the 15-minute Worker
+ * wall clock runs out, so an in-flight provider call can finish. Articles
+ * left unanalyzed stay in the 48-hour window for the next hour. Briefing is
+ * its own cron, so that cutoff does not reserve time for a later stage.
+ *
  * We dispatch by inspecting `controller.cron` so the same handler can carry
  * future stages without changing the worker entry point.
  */
@@ -65,6 +70,11 @@ const INTELLIGENCE_CRONS = {
   "5 * * * *": "analyze",
   "8 * * * *": "brief",
 } as const;
+
+// Analyze has its own 15-minute cron. Leave two minutes for an in-flight
+// provider call (30s timeout, up to 3 attempts) instead of the shorter cutoff
+// a chained ingest/cluster/analyze/brief invocation would need.
+const ANALYZE_BUDGET_MS = 13 * 60 * 1_000;
 
 function scheduledFailureEvent(cron: string): string {
   const stage = INTELLIGENCE_CRONS[cron as keyof typeof INTELLIGENCE_CRONS];
@@ -218,6 +228,8 @@ const worker: ExportedHandler<Env> = {
                   SNAPSHOT_BUCKET: env.SNAPSHOT_BUCKET,
                 },
                 "analyze",
+                undefined,
+                { analyzeDeadline: controller.scheduledTime + ANALYZE_BUDGET_MS },
               );
               logIntelligenceResults("analysis", controller.cron, results);
               if (results.some((result) => result.status === "failed")) {

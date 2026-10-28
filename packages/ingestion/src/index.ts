@@ -287,7 +287,17 @@ type DefaultFetcherOptions = {
  * RSS/Atom collection for these outlets still runs; only the HTML backfill is
  * skipped so one blocked response cannot fail the run or fill the retry queue.
  */
-const BLOCKED_ARTICLE_HOSTS = ["bloomberg.com", "nytimes.com", "ft.com", "axios.com"] as const;
+const BLOCKED_ARTICLE_HOSTS = [
+  "bloomberg.com",
+  "nytimes.com",
+  "ft.com",
+  "axios.com",
+  // Worker production logs, Oct 2026: every article fetch failed (403/520).
+  "openai.com",
+  "cbc.ca",
+  "npr.org",
+  "consilium.europa.eu",
+] as const;
 
 export function isBlockedArticleHost(url: string): boolean {
   let hostname: string;
@@ -895,26 +905,39 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
       return (rows[0] ?? null) as OutletRecord | null;
     },
     async createOutlet({ name, domain, sourceKind = "publisher" }) {
-      const inserted = await db
-        .insert(schema.outlets)
-        .values({ name, domain, sourceKind })
-        .onConflictDoNothing({ target: schema.outlets.domain })
-        .returning();
-      if (inserted[0]) return inserted[0] as OutletRecord;
-      const existing = await db
-        .select({
-          id: schema.outlets.id,
-          name: schema.outlets.name,
-          domain: schema.outlets.domain,
-          sourceKind: schema.outlets.sourceKind,
-          baselineLean: schema.outlets.baselineLean,
-          baselineSource: schema.outlets.baselineSource,
-          baselineConfidence: schema.outlets.baselineConfidence,
-        })
-        .from(schema.outlets)
-        .where(eq(schema.outlets.domain, domain))
-        .limit(1);
-      return (existing[0] ?? null) as OutletRecord | null;
+      const outletColumns = {
+        id: schema.outlets.id,
+        name: schema.outlets.name,
+        domain: schema.outlets.domain,
+        sourceKind: schema.outlets.sourceKind,
+        baselineLean: schema.outlets.baselineLean,
+        baselineSource: schema.outlets.baselineSource,
+        baselineConfidence: schema.outlets.baselineConfidence,
+      };
+      const findByDomain = async () => {
+        const existing = await db
+          .select(outletColumns)
+          .from(schema.outlets)
+          .where(eq(schema.outlets.domain, domain))
+          .limit(1);
+        return (existing[0] ?? null) as OutletRecord | null;
+      };
+      // `outlets.name` is unique as well as `domain`: a new domain can report
+      // an existing outlet's display name (edition.cnn.com as "CNN"). Qualify
+      // the name with its domain instead of failing every run on that item.
+      // No conflict target: a unique name must not raise, and a domain hit
+      // still resolves through the column-projected lookup below.
+      for (const candidate of [name, `${name} (${domain})`.slice(0, 200)]) {
+        const inserted = await db
+          .insert(schema.outlets)
+          .values({ name: candidate, domain, sourceKind })
+          .onConflictDoNothing()
+          .returning();
+        if (inserted[0]) return inserted[0] as OutletRecord;
+        const existing = await findByDomain();
+        if (existing) return existing;
+      }
+      return null;
     },
     async listRecentArticles(topicId, since, limit = 500) {
       const rows = await db
@@ -1111,6 +1134,27 @@ function outletNameFromDomain(domain: string): string {
     "climatechangenews.com": "Climate Home News",
     "eia.gov": "U.S. Energy Information Administration",
     "consilium.europa.eu": "Council of the EU",
+    "pbs.org": "PBS NewsHour",
+    "meduza.io": "Meduza",
+    "themoscowtimes.com": "The Moscow Times",
+    "novayagazeta.eu": "Novaya Gazeta Europe",
+    "pravda.com.ua": "Ukrainska Pravda",
+    "euromaidanpress.com": "Euromaidan Press",
+    "tass.com": "TASS",
+    "euronews.com": "Euronews",
+    "digital-strategy.ec.europa.eu": "European Commission",
+    "ftc.gov": "U.S. Federal Trade Commission",
+    "gov.uk": "UK Government",
+    "politico.eu": "Politico Europe",
+    "lawfaremedia.org": "Lawfare",
+    "eff.org": "Electronic Frontier Foundation",
+    "restofworld.org": "Rest of World",
+    "404media.co": "404 Media",
+    "canarymedia.com": "Canary Media",
+    "heatmap.news": "Heatmap News",
+    "utilitydive.com": "Utility Dive",
+    "energy-storage.news": "Energy-Storage.news",
+    "pv-magazine.com": "pv magazine",
   };
   if (knownNames[domain]) return knownNames[domain];
   return domain
@@ -1360,16 +1404,27 @@ function looksLikeFeedDocument(body: string): boolean {
   return /<(?:rss|feed|rdf:RDF)(?:\s|>)/i.test(body);
 }
 
+/**
+ * Conditional-GET validators are scoped per topic. A feed shared by two
+ * topics must not let the first topic's acknowledged ETag turn the second
+ * topic's request into a 304 for items it never stored.
+ */
+export function feedCacheKey(topicSlug: string, feedUrl: string): string {
+  return `rss|${topicSlug}|${feedUrl}`;
+}
+
 async function loadSingleFeed(
   feedUrl: string,
+  topicSlug: string,
   source: RssSource,
   deps: IngestDeps,
   now: Date,
 ): Promise<SingleFeedLoadResult> {
+  const cacheKey = feedCacheKey(topicSlug, feedUrl);
   let cached: FeedCacheRecord | null = null;
   if (deps.db.getFeedCache) {
     try {
-      cached = await deps.db.getFeedCache(feedUrl);
+      cached = await deps.db.getFeedCache(cacheKey);
     } catch (err) {
       // A cache read is an optimization, not a prerequisite for collecting a
       // usable feed. Continue without validators and retain the error in logs.
@@ -1403,7 +1458,7 @@ async function loadSingleFeed(
   } catch (err) {
     const message = err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500);
     await updateFeedCache(deps, {
-      feedUrl,
+      feedUrl: cacheKey,
       etag: cached?.etag ?? null,
       lastModified: cached?.lastModified ?? null,
       checkedAt: now,
@@ -1415,7 +1470,7 @@ async function loadSingleFeed(
   }
 
   const cache = {
-    feedUrl,
+    feedUrl: cacheKey,
     etag: feed.etag ?? cached?.etag ?? null,
     lastModified: feed.lastModified ?? cached?.lastModified ?? null,
     checkedAt: now,
@@ -1433,7 +1488,7 @@ async function loadSingleFeed(
   if (feed.status < 200 || feed.status >= 300 || feed.body === null) {
     const error = `Unexpected feed response ${feed.status}: ${feedUrl}`;
     await updateFeedCache(deps, {
-      feedUrl,
+      feedUrl: cacheKey,
       etag: feed.etag ?? cached?.etag ?? null,
       lastModified: feed.lastModified ?? cached?.lastModified ?? null,
       checkedAt: now,
@@ -1473,7 +1528,7 @@ async function loadSingleFeed(
   } catch (err) {
     const message = err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500);
     await updateFeedCache(deps, {
-      feedUrl,
+      feedUrl: cacheKey,
       // The response was not parseable, so its validators cannot be trusted:
       // retaining them could turn the next retry into a 304 and bypass the
       // configured fallback chain permanently.
@@ -1490,6 +1545,7 @@ async function loadSingleFeed(
 
 async function loadFeed(
   source: RssSource,
+  topicSlug: string,
   deps: IngestDeps,
   now: Date,
   query: TopicQuery,
@@ -1500,7 +1556,7 @@ async function loadFeed(
   let lastSuccessful: { items: RssItem[]; cache: FeedCacheRecord; filterSource: RssSource } | null = null;
 
   for (const feedUrl of urls) {
-    const result = await loadSingleFeed(feedUrl, source, deps, now);
+    const result = await loadSingleFeed(feedUrl, topicSlug, source, deps, now);
     if (result.status === "ok") {
       const filterSource = feedUrl === source.url || source.fallbackKeywordFilter === undefined
         ? source
@@ -1890,7 +1946,7 @@ export async function runIngestForTopic(
   const feedLoads = await mapWithConcurrency(
     feeds,
     deps.feedConcurrency ?? 4,
-    (source) => loadFeed(source, deps, now, query),
+    (source) => loadFeed(source, topic.slug, deps, now, query),
   );
 
   const configuredNewsApiSources = normalizeNewsApiSources(query);

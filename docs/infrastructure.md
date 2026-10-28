@@ -52,7 +52,7 @@ flowchart LR
         end
         ROUTES --- api
         SCHED["scheduled() handler"] --> DISPATCH{"event.cron"}
-        DISPATCH -->|*/30 min| ING[ingest]
+        DISPATCH -->|hourly :00| ING[ingest]
         DISPATCH -->|hourly :02| CLU[cluster]
         DISPATCH -->|hourly :05| ANA[analyze]
         DISPATCH -->|hourly :08| BRI[brief]

@@ -85,7 +85,7 @@ flowchart TD
 |---|---|---|---|---|---|
 | **Development** | Local Workerd / Miniflare | `wrangler dev` | Local Docker DB / Neon dev branch | `news-snapshots-preview` | Manual triggers |
 | **Staging** | Cloudflare Workers | `news-staging` | Neon `staging` branch | `news-snapshots-staging` | Ingest only, three times a day (`0 8 * * *`, `0 14 * * *`, `0 20 * * *` UTC). Intelligence is manual. |
-| **Production** | Cloudflare Workers | `news` | Neon `main` branch | `news-snapshots` | Ingest (`*/30 * * * *`) + cluster (`:02`) + analyze (`:05`) + brief (`:08`) hourly |
+| **Production** | Cloudflare Workers | `news` | Neon `main` branch | `news-snapshots` | Ingest (`0 * * * *`) + cluster (`:02`) + analyze (`:05`) + brief (`:08`) hourly |
 | **Self-Hosted** | Docker / Compose | `news-web` (`:3000`) | `news-db` (`:5432`) | Local S3 or Neon | Cron container / systemd timer |
 
 ---

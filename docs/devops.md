@@ -193,7 +193,7 @@ the same source batch to continue.
 ```mermaid
 flowchart TD
     CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
-    WH --> INGEST["ingest */30min"]
+    WH --> INGEST["ingest hourly :00"]
     WH --> CLUSTER["cluster at :02"]
     WH --> ANALYZE["analyze at :05"]
     WH --> BRIEF["brief at :08"]
