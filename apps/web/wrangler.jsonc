@@ -45,12 +45,17 @@
       "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache", "BucketCachePurge"]
     }
   ],
-  // One chained pipeline run (ingest -> cluster -> analyze -> brief) every
-  // 2 hours. Neon stays awake ~5 minutes after the last query; the previous
-  // 30-minute ingest plus three hourly intelligence crons kept it active
-  // ~68% of the month and exhausted the Free plan's 100 CU-hours.
+  // Ingest once an hour and run intelligence a few minutes later so the
+  // four jobs share one Neon wake. A 30-minute ingest fired again after the
+  // 5-minute suspend timeout and kept compute up. Staging stays on its own
+  // three-times-a-day schedule below.
   "triggers": {
-    "crons": ["0 */2 * * *"]
+    "crons": [
+      "0 * * * *", // ingest — hourly, top of the hour
+      "2 * * * *", // cluster — durable story grouping
+      "5 * * * *", // analyze — new articles each hour
+      "8 * * * *" // brief — evidence-linked digest each hour
+    ]
   },
   "observability": {
     "enabled": true,
@@ -99,10 +104,12 @@
         "LOG_LEVEL": "debug",
         "LLM_MODEL": "gpt-5-mini"
       },
-      // No crons: staging shares the production Hyperdrive/Neon database.
-      // Trigger /api/cron/ingest manually when a staging soak needs fresh data.
       "triggers": {
-        "crons": []
+        "crons": [
+          "0 8 * * *", // ingest — 08:00 UTC
+          "0 14 * * *", // ingest — 14:00 UTC
+          "0 20 * * *" // ingest — 20:00 UTC
+        ]
       },
       "r2_buckets": [
         {

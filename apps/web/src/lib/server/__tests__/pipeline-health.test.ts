@@ -65,8 +65,8 @@ describe("pipeline health summaries", () => {
     }, now, 30 * 60 * 1_000)).toMatchObject({ status: "interrupted", errorCount: 1 });
   });
 
-  it("stays fresh across one 2-hour pipeline interval and goes stale after a miss", () => {
-    const fresh = new Date(now.getTime() - 130 * 60 * 1_000);
+  it("stays fresh across one hourly ingest interval and goes stale after a miss", () => {
+    const fresh = new Date(now.getTime() - 80 * 60 * 1_000);
     expect(summarizePipelineRun({
       startedAt: fresh,
       finishedAt: fresh,
@@ -74,7 +74,7 @@ describe("pipeline health summaries", () => {
       metrics: {},
       errors: [],
     }, now, INGEST_FRESHNESS_MS).status).toBe("ok");
-    const missed = new Date(now.getTime() - 160 * 60 * 1_000);
+    const missed = new Date(now.getTime() - 100 * 60 * 1_000);
     expect(summarizePipelineRun({
       startedAt: missed,
       finishedAt: missed,

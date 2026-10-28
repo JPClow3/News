@@ -16,10 +16,9 @@ It also exits non-zero when an entire configured topic has no fresh source in
 the selected window, while individual stale endpoints remain non-fatal when a
 fresh alternate covers the topic. Those topic-level failures are listed under
 `freshnessFailures`.
-The same command runs every six hours in
-`.github/workflows/source-audit.yml`; each run keeps its JSON report as a
-short-lived workflow artifact so source drift is visible even when no code is
-being deployed.
+The same command runs once a day at 06:17 UTC in
+`.github/workflows/source-audit.yml`. The JSON report is uploaded only when
+the audit fails, and that artifact is kept for three days.
 
 ## Default publisher RSS/Atom sources
 
@@ -116,6 +115,10 @@ are deliberately not part of the default seed: the endpoint was intermittently
 unreachable during the live source audit, and a permanently failing discovery
 source should not mark the primary ingest path unhealthy. It can still be
 added as a best-effort `rssSource` for an environment that has verified access.
+The Washington Post world feed was removed for the same reason:
+`feeds.washingtonpost.com` returns HTTP 502 for every section (world, politics,
+national). The outlet bias baseline remains; the URL is not fetched or audited
+until that host serves RSS again.
 Configured fallbacks are also checked when a primary feed is valid but has no
 current, topic-relevant items; a primary conditional `304` does not suppress
 that check. Broad alternates can opt into the normal topic keyword filter, so

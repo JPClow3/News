@@ -103,7 +103,7 @@ describe("topic view data loader", () => {
     expect(getTopicBySlug).toHaveBeenCalledWith("field-research", runtime.DATABASE_URL);
     expect(listArticlesForTopic).toHaveBeenCalledWith(
       "topic-1",
-      { sinceHours: 168, limit: 500 },
+      { sinceHours: 168, limit: 100 },
       runtime.DATABASE_URL,
     );
   });

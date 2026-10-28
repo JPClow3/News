@@ -877,22 +877,46 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
   return {
     async listActiveTopics() {
       return db
-        .select()
+        .select({
+          id: schema.topics.id,
+          slug: schema.topics.slug,
+          displayName: schema.topics.displayName,
+          icon: schema.topics.icon,
+          query: schema.topics.query,
+          status: schema.topics.status,
+        })
         .from(schema.topics)
         .where(eq(schema.topics.status, "active")) as Promise<TopicRecord[]>;
     },
     async getOutletByDomain(domain) {
       const rows = await db
-        .select()
+        .select({
+          id: schema.outlets.id,
+          name: schema.outlets.name,
+          domain: schema.outlets.domain,
+          sourceKind: schema.outlets.sourceKind,
+          baselineLean: schema.outlets.baselineLean,
+          baselineSource: schema.outlets.baselineSource,
+          baselineConfidence: schema.outlets.baselineConfidence,
+        })
         .from(schema.outlets)
         .where(eq(schema.outlets.domain, domain))
         .limit(1);
       return (rows[0] ?? null) as OutletRecord | null;
     },
     async createOutlet({ name, domain, sourceKind = "publisher" }) {
+      const outletColumns = {
+        id: schema.outlets.id,
+        name: schema.outlets.name,
+        domain: schema.outlets.domain,
+        sourceKind: schema.outlets.sourceKind,
+        baselineLean: schema.outlets.baselineLean,
+        baselineSource: schema.outlets.baselineSource,
+        baselineConfidence: schema.outlets.baselineConfidence,
+      };
       const findByDomain = async () => {
         const existing = await db
-          .select()
+          .select(outletColumns)
           .from(schema.outlets)
           .where(eq(schema.outlets.domain, domain))
           .limit(1);
@@ -901,6 +925,8 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
       // `outlets.name` is unique as well as `domain`: a new domain can report
       // an existing outlet's display name (edition.cnn.com as "CNN"). Qualify
       // the name with its domain instead of failing every run on that item.
+      // No conflict target: a unique name must not raise, and a domain hit
+      // still resolves through the column-projected lookup below.
       for (const candidate of [name, `${name} (${domain})`.slice(0, 200)]) {
         const inserted = await db
           .insert(schema.outlets)
@@ -1015,7 +1041,14 @@ export function createDatabaseAdapter(db: Database): IngestDatabase {
     },
     async getFeedCache(feedUrl) {
       const rows = await db
-        .select()
+        .select({
+          feedUrl: schema.feedCache.feedUrl,
+          etag: schema.feedCache.etag,
+          lastModified: schema.feedCache.lastModified,
+          checkedAt: schema.feedCache.checkedAt,
+          lastStatus: schema.feedCache.lastStatus,
+          lastError: schema.feedCache.lastError,
+        })
         .from(schema.feedCache)
         .where(eq(schema.feedCache.feedUrl, feedUrl))
         .limit(1);

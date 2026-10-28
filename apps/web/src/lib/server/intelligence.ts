@@ -248,6 +248,52 @@ export function shouldRefreshBriefing(
   return now.getTime() - previous.updatedAt.getTime() >= BRIEFING_MAX_STALENESS_MS;
 }
 
+/**
+ * Cluster only when evidence changed after the last successful run.
+ * No evidence means there is nothing to group, so the embedding read can be skipped.
+ */
+export function shouldRunCluster(latestEvidenceAt: Date | null, lastSuccessAt: Date | null): boolean {
+  if (!latestEvidenceAt) return false;
+  if (!lastSuccessAt) return true;
+  return latestEvidenceAt.getTime() > lastSuccessAt.getTime();
+}
+
+/**
+ * Skip the briefing's article and situation-text reads when a cheap preflight
+ * already knows `shouldRefreshBriefing` would return false.
+ * Signals that only matter after a new article (a new day, a lone report, new
+ * events) are evaluated on the full path, so this returns true only when the
+ * wider article set also has nothing new.
+ */
+export function shouldSkipBriefingPreflight(input: {
+  independentArticleCount: number;
+  previous: { updatedAt: Date; promptVersion: string | null } | null;
+  latestAnalysisAt: Date | null;
+  latestIndependentFetchedAt: Date | null;
+}): boolean {
+  if (input.independentArticleCount === 0) return true;
+  const previous = input.previous;
+  if (!previous) return false;
+  if (previous.promptVersion !== BRIEFING_PROMPT_VERSION) return false;
+  if (input.latestAnalysisAt && input.latestAnalysisAt.getTime() > previous.updatedAt.getTime()) return false;
+  const hasNewArticles = input.latestIndependentFetchedAt !== null
+    && input.latestIndependentFetchedAt.getTime() > previous.updatedAt.getTime();
+  return !hasNewArticles;
+}
+
+function asDate(value: Date | string | null | undefined): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function laterDate(left: Date | null, right: Date | null): Date | null {
+  if (!left) return right;
+  if (!right) return left;
+  return left.getTime() >= right.getTime() ? left : right;
+}
+
 type IntelligenceStageResult = Exclude<IntelligenceStage, "all">;
 
 type ProviderAttemptEvent = {
@@ -407,6 +453,50 @@ async function clusterTopic(
 ): Promise<IntelligenceResult> {
   const startedAt = Date.now();
   const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  const [latestArticle] = await db
+    .select({ fetchedAt: schema.articles.fetchedAt })
+    .from(schema.articles)
+    .where(and(eq(schema.articles.topicId, topic.id), gte(schema.articles.publishedAt, since)))
+    .orderBy(desc(schema.articles.fetchedAt))
+    .limit(1);
+  const [latestAnalysis] = await db
+    .select({ createdAt: schema.analyses.createdAt })
+    .from(schema.analyses)
+    .innerJoin(schema.articles, eq(schema.analyses.articleId, schema.articles.id))
+    .where(and(
+      eq(schema.articles.topicId, topic.id),
+      gte(schema.articles.publishedAt, since),
+      eq(schema.analyses.status, "ok"),
+    ))
+    .orderBy(desc(schema.analyses.createdAt))
+    .limit(1);
+  const [lastCluster] = await db
+    .select({ finishedAt: schema.intelligenceRuns.finishedAt })
+    .from(schema.intelligenceRuns)
+    .where(and(
+      eq(schema.intelligenceRuns.topicId, topic.id),
+      eq(schema.intelligenceRuns.stage, "cluster"),
+      eq(schema.intelligenceRuns.status, "ok"),
+    ))
+    .orderBy(desc(schema.intelligenceRuns.finishedAt))
+    .limit(1);
+  const latestEvidenceAt = laterDate(
+    asDate(latestArticle?.fetchedAt),
+    asDate(latestAnalysis?.createdAt),
+  );
+  if (!shouldRunCluster(latestEvidenceAt, asDate(lastCluster?.finishedAt))) {
+    return {
+      stage: "cluster",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
   const articleRows = await db
     .select({
       id: schema.articles.id,
@@ -645,6 +735,98 @@ async function analyzeTopic(
 ): Promise<IntelligenceResult> {
   const startedAt = Date.now();
   const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  const stubs = await db
+    .select({ id: schema.articles.id })
+    .from(schema.articles)
+    // Known syndications remain available as labeled briefing evidence, but
+    // analyzing them independently would spend provider budget twice on the
+    // same reporting and could distort the source-framing comparison.
+    .where(and(
+      eq(schema.articles.topicId, topic.id),
+      gte(schema.articles.publishedAt, since),
+      isNull(schema.articles.dedupeOf),
+    ))
+    .orderBy(desc(schema.articles.publishedAt))
+    .limit(120);
+  if (stubs.length === 0) {
+    return {
+      stage: "analyze",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+  const articleIds = stubs.map((article) => article.id);
+  const analysisRows = await db
+    .select({
+      articleId: schema.analyses.articleId,
+      version: schema.analyses.version,
+      status: schema.analyses.status,
+      promptVersion: schema.analyses.promptVersion,
+      comparisonProse: schema.analyses.comparisonProse,
+    })
+    .from(schema.analyses)
+    .where(inArray(schema.analyses.articleId, articleIds))
+    .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt));
+  const latestByArticle = new Map<string, (typeof analysisRows)[number]>();
+  for (const row of analysisRows) {
+    if (!latestByArticle.has(row.articleId)) latestByArticle.set(row.articleId, row);
+  }
+  const targetMemberships = await db
+    .select({ articleId: schema.eventArticles.articleId, eventId: schema.eventArticles.eventId })
+    .from(schema.eventArticles)
+    .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
+    .where(
+      and(
+        eq(schema.events.topicId, topic.id),
+        eq(schema.events.isMajor, true),
+        gte(schema.events.lastUpdatedAt, since),
+        inArray(schema.eventArticles.articleId, articleIds),
+      ),
+    );
+  const eventIds = [...new Set(targetMemberships.map((membership) => membership.eventId))];
+  const peerIdRows = eventIds.length
+    ? await db
+        .select({
+          eventId: schema.eventArticles.eventId,
+          articleId: schema.eventArticles.articleId,
+        })
+        .from(schema.eventArticles)
+        .innerJoin(schema.articles, eq(schema.eventArticles.articleId, schema.articles.id))
+        .where(and(inArray(schema.eventArticles.eventId, eventIds), isNull(schema.articles.dedupeOf)))
+        .limit(2_000)
+    : [];
+  const independentIdsByEvent = new Map<string, Set<string>>();
+  for (const peer of peerIdRows) {
+    const ids = independentIdsByEvent.get(peer.eventId) ?? new Set<string>();
+    ids.add(peer.articleId);
+    independentIdsByEvent.set(peer.eventId, ids);
+  }
+  const articleHasComparisonContext = (articleId: string) => targetMemberships.some((membership) => (
+    membership.articleId === articleId && (independentIdsByEvent.get(membership.eventId)?.size ?? 0) > 1
+  ));
+  const pendingIds = articleIds.filter((articleId) => (
+    shouldRefreshAnalysis(latestByArticle.get(articleId), articleHasComparisonContext(articleId))
+  ));
+  const skippedAlready = articleIds.length - pendingIds.length;
+  if (pendingIds.length === 0) {
+    return {
+      stage: "analyze",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: skippedAlready,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
   const articles = await db
     .select({
       id: schema.articles.id,
@@ -657,34 +839,16 @@ async function analyzeTopic(
     })
     .from(schema.articles)
     .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
-    // Known syndications remain available as labeled briefing evidence, but
-    // analyzing them independently would spend provider budget twice on the
-    // same reporting and could distort the source-framing comparison.
-    .where(and(
-      eq(schema.articles.topicId, topic.id),
-      gte(schema.articles.publishedAt, since),
-      isNull(schema.articles.dedupeOf),
-    ))
-    .orderBy(desc(schema.articles.publishedAt))
-    .limit(120);
-  const articleIds = articles.map((article) => article.id);
-  const targetMemberships = articleIds.length
-    ? await db
-        .select({ articleId: schema.eventArticles.articleId, eventId: schema.eventArticles.eventId })
-        .from(schema.eventArticles)
-        .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
-        .where(
-          and(
-            eq(schema.events.topicId, topic.id),
-            eq(schema.events.isMajor, true),
-            gte(schema.events.lastUpdatedAt, since),
-            inArray(schema.eventArticles.articleId, articleIds),
-          ),
-        )
-    : [];
+    .where(inArray(schema.articles.id, pendingIds))
+    .orderBy(desc(schema.articles.publishedAt));
+  const pendingIdSet = new Set(articles.map((article) => article.id));
   const comparisonContextByArticle = new Map<string, string>();
-  const eventIds = [...new Set(targetMemberships.map((membership) => membership.eventId))];
-  if (eventIds.length > 0) {
+  const contextEventIds = [...new Set(
+    targetMemberships
+      .filter((membership) => pendingIdSet.has(membership.articleId))
+      .map((membership) => membership.eventId),
+  )];
+  if (contextEventIds.length > 0) {
     const peerRows = await db
       .select({
         eventId: schema.eventArticles.eventId,
@@ -700,7 +864,7 @@ async function analyzeTopic(
       .innerJoin(schema.events, eq(schema.eventArticles.eventId, schema.events.id))
       .innerJoin(schema.articles, eq(schema.eventArticles.articleId, schema.articles.id))
       .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
-      .where(and(inArray(schema.eventArticles.eventId, eventIds), isNull(schema.articles.dedupeOf)))
+      .where(and(inArray(schema.eventArticles.eventId, contextEventIds), isNull(schema.articles.dedupeOf)))
       .orderBy(desc(schema.articles.publishedAt));
     const rowsByEvent = new Map<string, typeof peerRows>();
     for (const row of peerRows) {
@@ -735,33 +899,8 @@ async function analyzeTopic(
     if (deadline !== undefined && Date.now() >= deadline) {
       return { processed: 0, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
     }
-    let latest: Array<{
-      version: number;
-      status: "ok" | "failed";
-      promptVersion: string | null;
-      comparisonProse: string | null;
-    }>;
-    try {
-      latest = await db
-        .select({
-          version: schema.analyses.version,
-          status: schema.analyses.status,
-          promptVersion: schema.analyses.promptVersion,
-          comparisonProse: schema.analyses.comparisonProse,
-        })
-        .from(schema.analyses)
-        .where(eq(schema.analyses.articleId, article.id))
-        .orderBy(desc(schema.analyses.version), desc(schema.analyses.createdAt))
-        .limit(1);
-    } catch (error) {
-      return {
-        processed: 1,
-        succeeded: 0,
-        failed: 1,
-        skipped: 0,
-        errors: [`Analysis preflight failed for ${article.id}: ${errorMessage(error)}`.slice(0, 500)],
-      };
-    }
+    const latestRow = latestByArticle.get(article.id);
+    const latest = latestRow ? [latestRow] : [];
     if (!shouldRefreshAnalysis(latest[0], Boolean(comparisonContextByArticle.get(article.id)))) {
       return { processed: 0, succeeded: 0, failed: 0, skipped: 1, errors: [] as string[] };
     }
@@ -828,7 +967,7 @@ async function analyzeTopic(
   const processed = outcomes.reduce((total, outcome) => total + outcome.processed, 0);
   const succeeded = outcomes.reduce((total, outcome) => total + outcome.succeeded, 0);
   const failed = outcomes.reduce((total, outcome) => total + outcome.failed, 0);
-  const skipped = outcomes.reduce((total, outcome) => total + outcome.skipped, 0);
+  const skipped = skippedAlready + outcomes.reduce((total, outcome) => total + outcome.skipped, 0);
   const errors = outcomes.flatMap((outcome) => outcome.errors).slice(0, 20);
 
   return {
@@ -844,6 +983,60 @@ async function analyzeTopic(
   };
 }
 
+async function briefingPreflightCanSkip(
+  db: ReturnType<typeof createDb>,
+  topicId: string,
+  since: Date,
+): Promise<boolean> {
+  const [independent] = await db
+    .select({ fetchedAt: schema.articles.fetchedAt })
+    .from(schema.articles)
+    .where(and(
+      eq(schema.articles.topicId, topicId),
+      gte(schema.articles.publishedAt, since),
+      isNull(schema.articles.dedupeOf),
+    ))
+    .orderBy(desc(schema.articles.fetchedAt))
+    .limit(1);
+  if (!independent) {
+    return shouldSkipBriefingPreflight({
+      independentArticleCount: 0,
+      previous: null,
+      latestAnalysisAt: null,
+      latestIndependentFetchedAt: null,
+    });
+  }
+  const [previous] = await db
+    .select({
+      updatedAt: schema.briefings.updatedAt,
+      promptVersion: schema.briefings.promptVersion,
+    })
+    .from(schema.briefings)
+    .where(eq(schema.briefings.topicId, topicId))
+    .orderBy(desc(schema.briefings.briefingDate), desc(schema.briefings.updatedAt))
+    .limit(1);
+  const [latestAnalysis] = await db
+    .select({ createdAt: schema.analyses.createdAt })
+    .from(schema.analyses)
+    .innerJoin(schema.articles, eq(schema.analyses.articleId, schema.articles.id))
+    .where(and(
+      eq(schema.articles.topicId, topicId),
+      gte(schema.articles.publishedAt, since),
+      isNull(schema.articles.dedupeOf),
+      eq(schema.analyses.status, "ok"),
+    ))
+    .orderBy(desc(schema.analyses.createdAt))
+    .limit(1);
+  return shouldSkipBriefingPreflight({
+    independentArticleCount: 1,
+    previous: previous
+      ? { updatedAt: asDate(previous.updatedAt) ?? previous.updatedAt, promptVersion: previous.promptVersion }
+      : null,
+    latestAnalysisAt: asDate(latestAnalysis?.createdAt),
+    latestIndependentFetchedAt: asDate(independent.fetchedAt),
+  });
+}
+
 async function briefTopic(
   db: ReturnType<typeof createDb>,
   topic: typeof schema.topics.$inferSelect,
@@ -854,6 +1047,19 @@ async function briefTopic(
 ): Promise<IntelligenceResult> {
   const startedAt = Date.now();
   const since = new Date(startedAt - LOOKBACK_HOURS * 60 * 60 * 1000);
+  if (await briefingPreflightCanSkip(db, topic.id, since)) {
+    return {
+      stage: "brief",
+      topicSlug: topic.slug,
+      status: "ok",
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 1,
+      errors: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
   const rows = await db
     .select({
       id: schema.articles.id,

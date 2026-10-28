@@ -43,7 +43,9 @@ export const SEED_OUTLETS: readonly SeedOutlet[] = [
 
   // ── Lean left ─────────────────────────────────────────────────────
   { name: "The New York Times", domain: "nytimes.com", baselineLean: -22, baselineSource: "allsides-2026-01", baselineConfidence: 82, rating: "high", rssUrl: "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", country: "US" },
-  { name: "The Washington Post", domain: "washingtonpost.com", baselineLean: -22, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", rssUrl: "https://feeds.washingtonpost.com/rss/world", country: "US" },
+  // feeds.washingtonpost.com answers HTTP 502 for every section feed, so this
+  // outlet keeps its bias baseline and is not fetched.
+  { name: "The Washington Post", domain: "washingtonpost.com", baselineLean: -22, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", country: "US" },
   { name: "NPR", domain: "npr.org", baselineLean: -18, baselineSource: "allsides-2026-01", baselineConfidence: 82, rating: "high", rssUrl: "https://feeds.npr.org/1001/rss.xml", country: "US" },
   { name: "BBC News", domain: "bbc.com", baselineLean: -15, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "high", rssUrl: "https://feeds.bbci.co.uk/news/world/rss.xml", country: "UK" },
   { name: "CNN", domain: "cnn.com", baselineLean: -20, baselineSource: "allsides-2026-01", baselineConfidence: 80, rating: "medium", rssUrl: "http://rss.cnn.com/rss/edition.rss", country: "US" },
@@ -120,8 +122,8 @@ export const SEED_TOPICS = [
         "https://rss.dw.com/xml/rss-en-all",
         "https://www.bellingcat.com/feed/",
         "https://www.unocha.org/rss.xml",
-        // Replaces feeds.washingtonpost.com/rss/world, which returned 502 to
-        // every Worker request in October 2026.
+        // Replaces feeds.washingtonpost.com/rss/world. That host returns 502,
+        // so the outlet keeps its bias baseline and is not fetched.
         "https://www.pbs.org/newshour/feeds/rss/world",
         "https://www.nationalreview.com/feed/",
         "https://www.abc.net.au/news/feed/51120/rss.xml",

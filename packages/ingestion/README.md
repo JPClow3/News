@@ -4,7 +4,7 @@
 
 This package powers the Ingest stage of the architecture (see
 [`docs/architecture.md`](../../docs/architecture.md)). The web app's
-`scheduled()` cron handler calls `runIngestForAllTopics()` every 2 hours in production, as the first stage of the chained pipeline run. Staging has no crons.
+`scheduled()` cron handler calls `runIngestForAllTopics()` hourly in production and three times a day in staging.
 
 ## Public surface
 

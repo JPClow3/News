@@ -15,6 +15,22 @@ import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { createDb, type Database } from "@news/db";
 import * as schema from "@news/db/schema";
 import { analysisSchema, type Analysis, type SourceKind } from "@news/core";
+import { cacheableSince } from "./read-cache";
+
+/** Hard cap so a list endpoint cannot grow with the table. */
+export const ARTICLE_PAGE_MAX = 100;
+export const CATALOG_ARTICLE_MAX = 40;
+const READ_BUCKET_MS = 5 * 60 * 1000;
+
+export function clampLimit(value: number | undefined, fallback: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(Math.trunc(value), 1), max);
+}
+
+export function clampOffset(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return 0;
+  return Math.min(Math.trunc(value), 10_000);
+}
 
 export function getDb(databaseUrl?: string): Database | null {
   const url = databaseUrl ?? process.env.DATABASE_URL;
@@ -46,9 +62,7 @@ export async function listTopics(databaseUrl?: string): Promise<TopicListItem[]>
   return rows;
 }
 
-export type TopicDetail = TopicListItem & {
-  query: Record<string, unknown>;
-};
+export type TopicDetail = TopicListItem;
 
 export async function getTopicBySlug(
   slug: string,
@@ -57,11 +71,17 @@ export async function getTopicBySlug(
   const db = getDb(databaseUrl);
   if (!db) return null;
   const rows = await db
-    .select()
+    .select({
+      id: schema.topics.id,
+      slug: schema.topics.slug,
+      displayName: schema.topics.displayName,
+      icon: schema.topics.icon,
+      status: schema.topics.status,
+    })
     .from(schema.topics)
     .where(eq(schema.topics.slug, slug))
     .limit(1);
-  return (rows[0] ?? null) as TopicDetail | null;
+  return rows[0] ?? null;
 }
 
 export type ArticleListItem = {
@@ -84,14 +104,15 @@ export type ArticleListItem = {
 
 export async function listArticlesForTopic(
   topicId: string,
-  opts: { sinceHours?: number; limit?: number } = {},
+  opts: { sinceHours?: number; limit?: number; offset?: number } = {},
   databaseUrl?: string,
 ): Promise<ArticleListItem[]> {
   const db = getDb(databaseUrl);
   if (!db) return [];
   const sinceHours = opts.sinceHours ?? 72;
-  const limit = opts.limit ?? 200;
-  const since = new Date(Date.now() - sinceHours * 60 * 60 * 1000);
+  const limit = clampLimit(opts.limit, 50, ARTICLE_PAGE_MAX);
+  const offset = clampOffset(opts.offset);
+  const since = cacheableSince(sinceHours * 60 * 60 * 1000, READ_BUCKET_MS);
   const rows = await db
     .select({
       id: schema.articles.id,
@@ -119,7 +140,8 @@ export async function listArticlesForTopic(
       ),
     )
     .orderBy(desc(schema.articles.publishedAt))
-    .limit(limit);
+    .limit(limit)
+    .offset(offset);
   return rows.map((r) => ({
     id: r.id,
     topicId: r.topicId,
@@ -205,7 +227,14 @@ export async function getTopicIntelligence(
   if (!db) return empty;
 
   const briefings = await db
-    .select()
+    .select({
+      id: schema.briefings.id,
+      briefingDate: schema.briefings.briefingDate,
+      situationMd: schema.briefings.situationMd,
+      updatedAt: schema.briefings.updatedAt,
+      modelId: schema.briefings.modelId,
+      promptVersion: schema.briefings.promptVersion,
+    })
     .from(schema.briefings)
     .where(eq(schema.briefings.topicId, topicId))
     .orderBy(desc(schema.briefings.briefingDate))
@@ -227,7 +256,14 @@ export async function getTopicIntelligence(
   const briefingIds = briefings.map((briefing) => briefing.id);
   const deltaRows = briefingIds.length
     ? await db
-        .select()
+        .select({
+          id: schema.deltas.id,
+          briefingId: schema.deltas.briefingId,
+          direction: schema.deltas.direction,
+          statement: schema.deltas.statement,
+          sourceArticleIds: schema.deltas.sourceArticleIds,
+          rank: schema.deltas.rank,
+        })
         .from(schema.deltas)
         .where(inArray(schema.deltas.briefingId, briefingIds))
         .orderBy(schema.deltas.rank)
@@ -241,13 +277,20 @@ export async function getTopicIntelligence(
   }
 
   const eventRows = await db
-    .select()
+    .select({
+      id: schema.events.id,
+      title: schema.events.title,
+      lastUpdatedAt: schema.events.lastUpdatedAt,
+      coverageLeft: schema.events.coverageLeft,
+      coverageCenter: schema.events.coverageCenter,
+      coverageRight: schema.events.coverageRight,
+    })
     .from(schema.events)
     .where(
       and(
         eq(schema.events.topicId, topicId),
         eq(schema.events.isMajor, true),
-        gte(schema.events.lastUpdatedAt, new Date(Date.now() - 48 * 60 * 60 * 1000)),
+        gte(schema.events.lastUpdatedAt, cacheableSince(48 * 60 * 60 * 1000, READ_BUCKET_MS)),
       ),
     )
     .orderBy(desc(schema.events.lastUpdatedAt))
@@ -373,11 +416,14 @@ export type CatalogArticle = {
 
 export async function listRecentArticlesForCatalog(
   databaseUrl?: string,
-  limit = 100,
+  limit = CATALOG_ARTICLE_MAX,
+  offset = 0,
 ): Promise<CatalogArticle[]> {
   const db = getDb(databaseUrl);
   if (!db) return [];
-  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const pageLimit = clampLimit(limit, CATALOG_ARTICLE_MAX, CATALOG_ARTICLE_MAX);
+  const pageOffset = clampOffset(offset);
+  const since = cacheableSince(7 * 24 * 60 * 60 * 1000, 15 * 60 * 1000);
   const rows = await db
     .select({
       id: schema.articles.id,
@@ -394,7 +440,8 @@ export async function listRecentArticlesForCatalog(
     .innerJoin(schema.outlets, eq(schema.articles.outletId, schema.outlets.id))
     .where(gte(schema.articles.publishedAt, since))
     .orderBy(desc(schema.articles.publishedAt))
-    .limit(limit);
+    .limit(pageLimit)
+    .offset(pageOffset);
   return rows.map((row) => ({ ...row, publishedAt: row.publishedAt.toISOString() }));
 }
 

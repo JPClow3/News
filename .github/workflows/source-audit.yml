@@ -2,7 +2,8 @@ name: Source health audit
 
 on:
   schedule:
-    - cron: "17 */6 * * *"
+    # Once a day, after the overnight ingest window.
+    - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       max_age_hours:
@@ -19,6 +20,7 @@ jobs:
   audit:
     name: Audit configured news sources
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -40,10 +42,10 @@ jobs:
           pnpm audit:feeds -- --max-age-hours "$MAX_AGE_HOURS" --attempts 3 | tee feed-audit.json
 
       - name: Upload audit report
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: feed-audit-${{ github.run_id }}
           path: feed-audit.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3

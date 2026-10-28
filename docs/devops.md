@@ -77,10 +77,12 @@ flowchart LR
 
 Runs on every pull request and push to `main`. Four parallel jobs:
 
-1. **quality** — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`, and a production data-boundary smoke with no database or fixture opt-in.
-2. **e2e** — Playwright chromium with browser cache; uploads `playwright-report/` artifact on failure.
-3. **database-smoke** — starts pgvector Postgres, applies committed migrations, checks the same database/schema probe used by `/api/health/ready`, seeds the catalog, and runs a real collection persistence smoke through the native database adapter.
-4. **docker** — builds the production image with GHA cache to catch Dockerfile regressions.
+1. **quality** (20 minute cap) — `pnpm install --frozen-lockfile`, turborepo `build`, then `lint`, `typecheck`, `test`, and a production data-boundary smoke with no database or fixture opt-in.
+2. **e2e** (20 minute cap) — Playwright chromium with browser cache; uploads `playwright-report/` artifact on failure.
+3. **database-smoke** (15 minute cap) — starts pgvector Postgres, applies committed migrations, checks the same database/schema probe used by `/api/health/ready`, seeds the catalog, and runs a real collection persistence smoke through the native database adapter.
+4. **docker** (20 minute cap) — builds the production image with GHA cache to catch Dockerfile regressions. It does not install pnpm on the runner.
+
+The three Node jobs each restore the same `actions/setup-node` pnpm store cache (`cache: pnpm`, keyed by `pnpm-lock.yaml`) and install with `--prefer-offline`. A cache hit links packages from that store instead of downloading them again. The jobs stay parallel; copying `node_modules` between them would be larger than the store restore. Docker keeps its own image-layer cache.
 
 ### deploy.yml — continuous delivery
 
@@ -123,24 +125,22 @@ GitHub environment `production` should additionally require manual approval (Set
 
 Cron triggers are declared in `apps/web/wrangler.jsonc` and handled by the worker's `scheduled` handler:
 
-A single cron, `0 */2 * * *` (UTC), runs every stage in order inside one invocation:
-
-| Order | Pipeline | Work |
+| Cron (UTC) | Pipeline | Work |
 |---|---|---|
-| 1 | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
-| 2 | cluster | group recent embeddings into durable story events and calculate coverage splits |
-| 3 | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
-| 4 | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
+| `0 * * * *` | ingest | fetch news APIs/RSS for active topics → clean text → R2 snapshot → dedupe → embed |
+| `2 * * * *` | cluster | group recent embeddings into durable story events and calculate coverage splits |
+| `5 * * * *` | analyze | validate and persist new article framing/source-quality analyses from R2 evidence |
+| `8 * * * *` | brief | generate and same-day upsert an evidence-linked situation briefing and deltas |
 
 Clustering runs before analysis so new articles can receive peer context. Briefings
 then use recent article evidence plus durable event context and prior deltas.
-A failed stage is logged and later stages still run. Chaining the stages gives
-the database one wake per cycle: Neon suspends after about five idle minutes,
-and the previous 30-minute ingest plus three hourly crons kept it active ~68%
-of the month, exhausting the Free plan's 100 CU-hours.
+The three intelligence crons sit inside the same few minutes as the top-of-hour
+ingest. Neon suspends after about five idle minutes, so spacing them further
+apart was keeping the database awake between jobs.
 
-Staging has no crons because it shares the production Hyperdrive/Neon database.
-`/api/cron/ingest` and `/api/cron/intelligence` remain available for manual runs.
+Staging does not run the hourly intelligence crons. Its ingest trigger fires
+three times a day (`0 8 * * *`, `0 14 * * *`, `0 20 * * *`) against its own
+secrets and database. `/api/cron/intelligence` remains available for a manual run.
 
 Ingest keeps curated publisher RSS/Atom as the baseline and can add the
 configured News API `/v2/everything` discovery lane when `NEWS_API_KEY` exists.
@@ -186,17 +186,17 @@ briefing that was generated before the evidence became complete.
 kept separate and marks source items that were dropped because no outlet could
 be resolved. Article analysis runs with a fixed concurrency of three so a
 large evidence window cannot serialize provider latency across the whole
-pipeline run. A transient failure while resolving or writing
+hourly intelligence schedule. A transient failure while resolving or writing
 one item is isolated and reported as `itemFailures`, allowing later items in
 the same source batch to continue.
 
 ```mermaid
 flowchart TD
-    CRON["Cloudflare cron 0 */2 * * *"] --> WH[scheduled handler in news worker]
-    WH --> INGEST["1. ingest"]
-    INGEST --> CLUSTER["2. cluster"]
-    CLUSTER --> ANALYZE["3. analyze"]
-    ANALYZE --> BRIEF["4. brief"]
+    CRON[Cloudflare cron trigger] --> WH[scheduled handler in news worker]
+    WH --> INGEST["ingest hourly :00"]
+    WH --> CLUSTER["cluster at :02"]
+    WH --> ANALYZE["analyze at :05"]
+    WH --> BRIEF["brief at :08"]
 
     INGEST --> SRC[("News APIs · RSS feeds")]
     INGEST --> R2[("R2 snapshot bucket")]
@@ -228,17 +228,19 @@ failed instead of acknowledging a no-op. Partial runs remain available for
 the next cycle and are surfaced through the run ledger and pipeline health
 probe.
 
-The `/api/health/pipeline` probe is the operational freshness signal. It reads
-the latest durable run for each active topic and reports `ok` only when ingest
-is fresh within 45 minutes and each downstream stage is fresh within three
-hours. It also reports the transport/cache state of every configured RSS/Atom
-or News API collection lane (`ok`, `failed`, `stale`, or `missing`) without
-returning raw error text. A recent `running` row is reported as running; an old
-one is reported as interrupted. A topic with no transport-healthy configured
-collection lane also degrades the aggregate result, while one failed source
-remains non-fatal when an alternate is healthy. The endpoint returns `503` for
-any degraded or unavailable stage, while `/api/health` remains an unconditional
-liveness check.
+`/api/health/pipeline?deep=1` is the operational freshness signal. The default
+pipeline URL does not open Postgres. The deep probe reads the latest durable
+run for each active topic and reports `ok` only when ingest is fresh within 90
+minutes and each downstream stage is fresh within three hours. It also reports
+the transport/cache state of every configured RSS/Atom or News API collection
+lane (`ok`, `failed`, `stale`, or `missing`) without returning raw error text.
+A recent `running` row is reported as running; an old one is reported as
+interrupted. A topic with no transport-healthy configured collection lane also
+degrades the aggregate result, while one failed source remains non-fatal when
+an alternate is healthy. The deep response is cached for 15 minutes and returns
+`503` for any degraded or unavailable stage. `/api/health` remains an
+unconditional liveness check, and `/api/health/ready` stays shallow unless
+`?deep=1` is set.
 
 ## Secrets & Configuration
 
