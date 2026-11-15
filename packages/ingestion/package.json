@@ -21,14 +21,14 @@
   "dependencies": {
     "@news/core": "workspace:*",
     "@news/db": "workspace:*",
-    "drizzle-orm": "^0.43.0",
-    "fast-xml-parser": "^4.5.1"
+    "drizzle-orm": "^0.45.4",
+    "fast-xml-parser": "^4.5.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20240919.0",
+    "@cloudflare/workers-types": "^4.20260702.1",
     "@news/tsconfig": "workspace:*",
     "@types/node": "^22",
-    "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   }
 }

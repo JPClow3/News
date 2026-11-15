@@ -9,6 +9,10 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 
+minimumReleaseAgeExclude:
+  - '@opennextjs/aws@4.1.15'
+  - '@opennextjs/cloudflare@1.20.16'
+
 overrides:
   esbuild: 0.25.12
   '@aws-sdk/signature-v4-multi-region': 3.996.41
